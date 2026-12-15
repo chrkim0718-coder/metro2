@@ -1,0 +1,24 @@
+# Tokyo network and scenery data
+
+The author of Tokyo Subway Simulator prepared these files for the game. They are included in machine-readable form. The software license does not replace the licenses below.
+
+## OpenStreetMap databases
+
+© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The following six adapted databases are available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Keep the attribution and license notice with redistributed databases. Map rendering uses [OpenFreeMap](https://openfreemap.org/) and © [OpenMapTiles](https://openmaptiles.org/). The regional source was the [Geofabrik Kanto extract](https://download.geofabrik.de/asia/japan/kanto.html).
+
+| File | Storage and content |
+| --- | --- |
+| `city11.bin`, `city13.bin` | Gzipped, simplified vector tiles at zoom 11 and 13. The map uses streets, land cover, water and building outlines. |
+| `courses.json` | Direction-specific track paths, stop indices, grades, tunnel boundaries and station geometry. Distances are measured along the chosen direction. |
+| `buildings.bin`, `sky.bin` | Gzipped JSON for the near and distant skyline. Building footprints and heights are approximations. |
+| `riverside.bin` | Gzipped JSON with riverbanks, roads and buildings along the surface section. |
+
+After gzip decompression the tile stream is little-endian. Each tile starts with four unsigned 16-bit values for zoom, X, Y and layer count. Each layer starts with two unsigned 16-bit values for kind and path count. Each path starts with a point count followed by signed 16-bit coordinate pairs in a 4096-unit tile. See `src/city.ts` and `scripts/basemap.py`.
+
+The project sampled and processed [GSI elevation tiles (DEM10B)](https://maps.gsi.go.jp/development/demtile.html) from the Geospatial Information Authority of Japan (国土地理院). Heights were combined with estimated tunnel depths and smoothed into a simulated profile. See [GSI terms](https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html). This is an independent adaptation.
+
+## Map lines and stops
+
+`rail.json` and the extracted `server/data/stops.json` use the [2025 National Land Numerical Information Railway Data](https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html) of Japan's Ministry of Land, Infrastructure, Transport and Tourism (国土交通省) and [Toei route data](https://ckan.odpt.org/dataset/r_route-toei) from 東京都交通局・公共交通オープンデータ協議会, both under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The project joined route segments, projected station locations, matched identifiers and applied published route distances.
+
+See [the geographic source notes](../licenses/data.md) for the full list of references, coverage, shared stations and model limitations.

@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.gz -text
+*.wav -text
+*.png -text
+*.webp -text
+*.jpg -text
+*.bin -text
+*.woff2 -text
+*.hdr -text

@@ -1,0 +1,161 @@
+import * as T from 'three'
+import type {Course,Frame} from '../course.ts'
+import type {Surfaces} from './materials.ts'
+export const PI=Math.PI, HALF=PI/2
+export type Shade=string|number|T.Color
+export type ProfilePoint=[x:number,y:number,brightness?:number]
+export type Instance=[T.Matrix4,T.Color]
+type Buffer={p:number[],uv:number[],c:number[],i:number[]}
+type Collection={shape:T.BufferGeometry;material:T.Material;instances:Instance[]}
+const white=new T.Color(0xffffff)
+const yAxis=new T.Vector3(0,1,0)
+const unitBox=new T.BoxGeometry()
+const unitTube=new T.CylinderGeometry(.5,.5,1,10,1)
+const unitPillar=new T.CylinderGeometry(.5,.5,1,28,1)
+const unitPlane=new T.PlaneGeometry()
+const tmp=new T.Object3D(),quat=new T.Quaternion(),axis=new T.Vector3(),tmpVec=new T.Vector3(),tmpScale=new T.Vector3()
+export function random(seed:number){
+  let n=seed|0
+  return ()=>((n=(Math.imul(n,1664525)+1013904223)|0)>>>0)/4294967296
+}
+export const tint=(s:Shade,b:number)=>new T.Color(s).multiplyScalar(b)
+export function coord(p:Frame,x:number,y:number){
+  return new T.Vector3(p.x-p.dz*x,p.y+y,p.z+p.dx*x)
+}
+export class Batch{
+  course:Course
+  kit:Surfaces
+  group=new T.Group()
+  private frames=new Map<number,Frame>()
+  private collections=new Map<string,Collection>()
+  private meshes=new Map<string,Buffer>()
+  private ownGeometry:T.BufferGeometry[]=[]
+  private instances:T.InstancedMesh[]=[]
+  private translation=0
+  private signs?:Set<string>
+  ownSign(key:string){
+    this.signs??=new Set()
+    if(!this.signs.has(key)){this.signs.add(key);this.kit.ownSign(key)}
+  }
+  constructor(course:Course,kit:Surfaces,name=''){
+    this.course=course;this.kit=kit;this.group.name=name
+  }
+  frame(d:number){
+    let p=this.frames.get(d)
+    if(!p){p=this.course.frame(d);this.frames.set(d,p)}
+    return p
+  }
+  coord(d:number,x:number,y:number){return coord(this.frame(d),x,y)}
+  /** d = distance along track, x = right, y = railhead height. */
+  place(shape:T.BufferGeometry,material:string,d:number,x:number,y:number,w:number,h:number,length:number,color:Shade=white,ry=0,rx=0,rz=0){
+    const p=this.frame(d)
+    tmp.position.set(p.x-p.dz*x,p.y+y,p.z+p.dx*x)
+    tmp.scale.set(w,h,length)
+    tmp.rotation.set(rx,p.yaw+ry,rz,'YXZ')
+    tmp.updateMatrix()
+    this.add(shape,material,tmp.matrix,color)
+  }
+  add(shape:T.BufferGeometry,key:string,matrix:T.Matrix4,color:Shade){
+    const hash=shape.id+'-'+key
+    let col=this.collections.get(hash)
+    if(!col){
+      col={shape,material:this.kit.material(key),instances:[]}
+      this.collections.set(hash,col)
+    }
+    col.instances.push([matrix.clone(),new T.Color(color)])
+  }
+  box(key:string,d:number,x:number,y:number,w:number,h:number,l:number,c:Shade=white,ry=0,rx=0,rz=0){
+    this.place(unitBox,key,d,x,y,w,h,l,c,ry,rx,rz)
+  }
+  block(key:string,x:number,y:number,z:number,w:number,h:number,l:number,c:Shade=white,yaw=0){
+    tmp.position.set(x,y,z);tmp.scale.set(w,h,l);tmp.rotation.set(0,yaw,0)
+    tmp.updateMatrix();this.add(unitBox,key,tmp.matrix,c)
+  }
+  pole(key:string,d:number,x:number,y:number,r:number,h:number,c:Shade=white){
+    this.place(r>.16?unitPillar:unitTube,key,d,x,y,r*2,h,r*2,c)
+  }
+  face(key:string,d:number,x:number,y:number,w:number,h:number,yaw:number,c:Shade=white,rx=0){
+    this.place(unitPlane,key,d,x,y,w,h,1,c,yaw,rx)
+  }
+  rod(key:string,a:T.Vector3,b:T.Vector3,r:number,color:Shade=white,width=0){
+    axis.subVectors(b,a);const len=axis.length()
+    if(len<.00001)return
+    quat.setFromUnitVectors(yAxis,axis.normalize())
+    tmpVec.addVectors(a,b).multiplyScalar(.5)
+    tmpScale.set(width||2*r,len,2*r)
+    this.add(width?unitBox:unitTube,key,new T.Matrix4().compose(tmpVec,quat,tmpScale),color)
+  }
+  pipe(key:string,start:number,end:number,x:number,y:number,r:number,color:Shade=white){
+    this.rod(key,this.coord(start,x,y),this.coord(end,x,y),r,color)
+  }
+  /** Sweep a profile through a curve. UVs in metres keep texture detail constant. */
+  sweep(key:string,a:number,b:number,points:ProfilePoint[],color:Shade=white,tile=1,step=3.2,shift?:((d:number)=>number),lum?:((d:number,x:number,y:number)=>number)){
+    if(b<=a+.0001)return
+    let buf=this.meshes.get(key)
+    if(!buf){buf={p:[],uv:[],c:[],i:[]};this.meshes.set(key,buf)}
+    const rgb=new T.Color(color),parts=Math.ceil((b-a)/step),span=points.length
+    const diffs=[0]
+    for(let j=1;j<span;j++)diffs[j]=diffs[j-1]+Math.hypot(points[j][0]-points[j-1][0],points[j][1]-points[j-1][1])
+    for(let i=0;i<=parts;i++){
+      const d=a+(b-a)*i/parts,p=this.frame(d),offset=shift?shift(d):0
+      for(let j=0;j<span;j++){
+        const [xx,y,k]=points[j]
+        const x=xx+offset
+        const index=buf.p.length/3
+        const brightness=(k??1)*(lum?lum(d,x,y):1)
+        buf.p.push(p.x-p.dz*x,p.y+y,p.z+p.dx*x)
+        buf.c.push(rgb.r*brightness,rgb.g*brightness,rgb.b*brightness)
+        buf.uv.push(diffs[j]/tile,d/tile)
+        // Vertical winding also works for the inside of arches with DoubleSide.
+        if(i&&j)buf.i.push(index-span-1,index-span,index,index-span-1,index,index-1)
+      }
+    }
+  }
+  finish(){
+    for(const {shape,material,instances} of this.collections.values()){
+      const mesh=new T.InstancedMesh(shape,material,instances.length)
+      mesh.receiveShadow=material instanceof T.MeshStandardMaterial
+      mesh.castShadow=mesh.receiveShadow&&!material.transparent
+      instances.forEach(([m,c],idx)=>{mesh.setMatrixAt(idx,m);mesh.setColorAt(idx,c)})
+      mesh.computeBoundingSphere()
+      this.instances.push(mesh)
+      this.group.add(mesh)
+    }
+    this.collections.clear()
+    for(const [key,b] of this.meshes){
+      const geom=new T.BufferGeometry()
+      geom.setAttribute('position',new T.Float32BufferAttribute(b.p,3))
+      geom.setAttribute('uv',new T.Float32BufferAttribute(b.uv,2))
+      geom.setAttribute('color',new T.Float32BufferAttribute(b.c,3))
+      geom.setIndex(b.i)
+      geom.computeVertexNormals();geom.computeBoundingSphere()
+      const mesh=new T.Mesh(geom,this.kit.material(key,true))
+      mesh.receiveShadow=true
+      this.ownGeometry.push(geom)
+      this.group.add(mesh)
+    }
+    this.meshes.clear();this.frames.clear()
+    return this
+  }
+  /** Translate all of a gate's leaves along their local Z axes. */
+  slide(distance:number){
+    const delta=distance-this.translation
+    if(Math.abs(delta)<.00001)return
+    this.translation=distance
+    for(const mesh of this.instances){
+      const values=mesh.instanceMatrix.array
+      for(let j=0;j<values.length;j+=16){
+        const k=delta/Math.hypot(values[j+8],values[j+10])
+        values[j+12]-=k*values[j+8];values[j+14]-=k*values[j+10]
+      }
+      mesh.instanceMatrix.needsUpdate=true
+    }
+  }
+  dispose(){
+    this.group.removeFromParent()
+    this.signs?.forEach(key=>this.kit.dropSign(key));this.signs?.clear()
+    this.instances.forEach(m=>m.dispose())
+    this.ownGeometry.forEach(g=>g.dispose())
+    this.group.clear()
+  }
+}

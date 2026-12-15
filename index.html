@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0c1017">
+    <meta name="google-adsense-account" content="ca-pub-3321070604000141">
+    <title>서울 2호선 3D 시뮬레이터 (비공식 팬 프로젝트)</title>
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <meta name="description" content="서울 지하철 2호선 순환선을 3D로 체험하는 비공식 개인 팬 시뮬레이터. 내선·외선순환 노선을 직접 운전하거나 자동 운행으로 주행할 수 있습니다.">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="서울 2호선 3D 시뮬레이터 (비공식 팬 프로젝트)">
+    <meta property="og:description" content="서울 2호선 43개 역 순환 노선을 승객과 기관사 시점으로 체험하는 비공식 3D 브라우저 팬 시뮬레이터입니다.">
+    <meta property="og:locale" content="ko_KR">
+    <link rel="icon" href="/mark.svg">
+    <link rel="preload" href="/data/rail.json" as="fetch" crossorigin>
+    <style>html,body{background:#0c1017;margin:0;color:white}#boot{position:fixed;inset:0;display:grid;place-items:center}#boot img{width:56px}</style>
+  </head>
+  <body>
+    <main id="app"><div id="boot"><img src="/mark.svg" alt="불러오는 중"></div></main>
+    <noscript>시뮬레이터를 실행하려면 JavaScript를 활성화해 주세요. Enable JavaScript to run the simulator.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

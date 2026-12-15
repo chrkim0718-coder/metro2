@@ -1,0 +1,90 @@
+dialog.glass{width:min(484px,calc(100% - 32px));padding:0;margin:auto;max-height:86dvh;color:#f0f4f8;overflow:hidden;box-shadow:0 24px 90px #0009;background:#151c26;user-select:text}
+dialog.glass[open]{display:flex;flex-direction:column}
+dialog::backdrop{background:#050b1399;backdrop-filter:blur(5px)}
+#modal[data-kind="status"],#modal[data-kind="credits"]{width:min(560px,calc(100% - 32px))}
+.dialog-head,.caption,.list-row,.link-row,.pills,.slider,.check,.searchbox{display:flex;align-items:center}
+.dialog-head{justify-content:space-between;flex:none;padding:14px 15px 14px 22px;border-bottom:1px solid var(--stroke)}
+.dialog-head h2{font-size:18px;font-weight:720;margin:0}
+#dialog-content{overflow:auto;overscroll-behavior:contain;padding:0 21px 17px;scrollbar-width:thin;scrollbar-color:#455269 transparent}
+#dialog-content h3,#layers h3{color:#a0afbf;font-size:12px;letter-spacing:.05em;font-weight:600;margin:17px 0 9px}
+.list-row{gap:13px;min-height:62px;width:calc(100% + 14px);margin:0 -7px;text-align:left;padding:9px 8px;border-bottom:1px solid #a6b9d11b}
+.list-row:last-child,.keys div:last-child{border-bottom:0}
+.list-row:hover,.list-row.here{background:#273241;border-radius:9px;border-color:transparent}
+.list-row .value{min-width:0;display:flex;flex:1;flex-direction:column;gap:3px}
+.value small,.sub,.aside small{font-size:11px;font-weight:460;color:#96a6b7;overflow-wrap:anywhere}
+.value strong{font-size:14px;font-weight:630}
+.value strong em{font-size:11px;color:var(--muted);font-weight:500;margin-left:6px;font-style:normal}
+.value .late{font-style:normal;margin-left:6px}
+.list-row>.ico{color:#8291a1;flex-shrink:0}
+.num.badge{--size:35px;font-size:11px;border-width:4px}
+.mini.badge{--size:20px;font-size:10.5px}
+.transfers{display:flex;gap:3px}
+.aside{display:flex;flex-direction:column;align-items:flex-end;gap:6px;text-align:right}
+.aside small{font-variant-numeric:tabular-nums}
+.list-row.service{min-height:69px}
+.caption{font-size:12px;color:#92a6b9;gap:9px;padding-top:15px}
+.caption button{margin-left:auto;padding:5px}
+.caption button:hover{color:white}
+.link-row{width:100%;min-height:45px;gap:8px;font-size:13px;font-weight:570;color:#d7e3ef;border-top:1px solid var(--stroke);margin-top:12px}
+.link-row+.link-row{margin-top:0}
+.link-row:hover{color:#ffb544}
+.note,.empty{color:var(--muted);font-size:12px;line-height:1.8;margin:13px 0}
+.guide p{font-size:13px;line-height:1.9;color:#c9d3dd;font-weight:430;margin:8px 0 16px;letter-spacing:.015em}
+.guide a{color:#94ccf8;text-underline-offset:3px}
+.keys div{display:flex;align-items:center;justify-content:space-between;padding:7px 0;color:#b8c7d8;font-size:12px;border-bottom:1px solid #ffffff0f}
+#dialog-content .guide h3{font-weight:650;color:#f3f6f9;font-size:14px;letter-spacing:0}
+.searchbox{position:sticky;z-index:1;top:0;background:#151c26;padding:16px 0 10px}
+.searchbox input{border-radius:10px;background:#0a111a;border:1px solid var(--stroke);padding:12px 10px 12px 41px;width:100%;font-size:16px}
+.searchbox .ico{position:absolute;left:13px;color:var(--muted)}
+.pills{gap:3px;min-height:39px;border-radius:9px;padding:4px;background:#0c121b}
+.pills:first-child{margin:15px 0}
+.pills button{height:32px;flex:1;color:#9dabbc;font-size:12.5px;font-weight:540;white-space:nowrap;border-radius:6px}
+.pills button[aria-pressed=true]{background:#2e3948;color:white}
+.pills button:hover{color:white}
+.slider{gap:8px}
+.slider input,.slider select{accent-color:var(--amber);flex:1}
+.slider span{font-variant-numeric:tabular-nums;width:45px;text-align:right}
+.check{gap:8px;width:100%;height:31px;font-size:13px;justify-content:space-between}
+.check i{border-radius:16px;background:#3b495a;width:32px;height:18px;position:relative}
+.check i:after{content:"";width:12px;height:12px;position:absolute;top:3px;left:3px;background:white;border-radius:50%}
+.check[aria-checked=true] i{background:#ffaf31}
+.check[aria-checked=true] i:after{left:17px;color:#1b1e25;background:currentColor}
+.select-line{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;position:sticky;top:0;padding:15px 0 10px;background:#151c26;z-index:1;gap:12px}
+.select-line select{grid-area:1/1;width:100%;appearance:none;min-width:0;border:1px solid var(--stroke);background:#0f1721;border-radius:8px;min-height:41px;padding:5px 27px 5px 11px;font-size:13px;font-weight:570;cursor:pointer}
+.select-line .ico{grid-area:1/1;justify-self:end;margin-right:8px;z-index:1;pointer-events:none}
+.select-line span{font-size:13px;color:#a5b3c5;min-width:45px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.src{color:#c1c9d5;display:inline-block;white-space:nowrap;font-weight:580;font-style:normal;font-size:10px}
+.src.live{color:#43dca7}
+.operator-heading{display:flex;align-items:center;gap:7px}
+#dialog-content .operator-heading .operator-symbol{width:20px;height:20px}
+.operator-heading small{letter-spacing:0;font-size:10px;font-weight:520;color:#8d9bad}
+@media(max-width:360px){.operator-heading small{display:none}}
+@media(max-width:500px){.list-row{gap:8px}.value small,.sub,.aside small,.src{font-size:10px}.value strong{font-size:13px}#dialog-content{padding:0 15px 13px}.aside{gap:6px}.value .late{display:block;margin-left:0}.transfers{gap:1px}.mini.badge{--size:16px;font-size:9px}.dialog-head h2{font-size:16px}.dialog-head{padding:9px 13px 9px 16px}.list-row>.ico{width:12px}}
+
+#modal:lang(en) .dialog-head{gap:10px}
+#modal:lang(en) .dialog-head h2{min-width:0;text-wrap:balance;overflow-wrap:anywhere}
+#modal:lang(en) .value strong{line-height:1.35;overflow-wrap:anywhere}
+#modal:lang(en) .value small,#modal:lang(en) .aside small{line-height:1.4}
+#modal:lang(en) .guide p{line-height:1.65;letter-spacing:0}
+#modal:lang(en) .keys div{gap:10px}
+#modal:lang(en) .keys kbd{white-space:nowrap}
+#modal:lang(en) .pills button{min-width:0;min-height:32px;height:auto;padding:5px 3px;align-self:stretch;white-space:normal;line-height:1.25;text-wrap:balance}
+#modal:lang(en) .pills [data-val=real]{flex-grow:1.7}
+
+@media(max-width:500px){
+  #modal:lang(en) .service,#modal:lang(en) .train-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 10px;padding-block:12px}
+  #modal:lang(en) :is(.service,.train-row)>.badge{grid-row:1/3}
+  #modal:lang(en) :is(.service,.train-row)>.ico{grid-area:1/3/3/4}
+  #modal:lang(en) .aside{grid-area:2/2;flex-direction:row;align-items:center;text-align:left;flex-wrap:wrap;gap:5px 10px}
+  #modal:lang(en) .aside .status,#modal:lang(en) .aside small,#modal:lang(en) .value small{font-size:11px}
+  #modal:lang(en) .value strong em{display:block;margin:2px 0 0}
+  #modal:lang(en) .value .late{display:inline;margin-left:5px;white-space:nowrap}
+  .select-line{grid-template-columns:minmax(0,1fr);gap:7px;padding-bottom:0}
+  .select-line span{text-align:left;font-size:12px}
+  .select-line+.note{margin-top:6px;line-height:1.55}
+}
+@media(max-width:380px){
+  #modal:lang(en) .select-line select{font-size:12px;padding-left:7px}
+  #modal:lang(en) .sub{max-width:60px;text-align:right}
+  #modal:lang(en) .pills button{font-size:12px}
+}

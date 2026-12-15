@@ -1,0 +1,31 @@
+# Code, media and data
+
+The MIT license in the repository root covers the original source code and accompanying software documentation. This includes the game logic, rendering code, procedural geometry, audio engine, server, tests and tools. Third-party software and the data and artwork described below have separate terms. Any rights already available under the original licenses remain in effect.
+
+## Project media
+
+The game includes original artwork and AI-assisted visuals. The fictional advertisers, railway identities and symbols are part of the simulation. There is no affiliation with or endorsement by a railway operator.
+
+- Game artwork and rendered train covers in `public/art/`
+- The game icon in `public/mark.svg` and the graphic designs of fictional logos and marks, including the designs drawn by the renderer
+- Screenshots in `docs/images/`
+- The project's edits and arrangement of the sound bank in `public/audio/field.wav` and `public/audio/regions.json`
+
+These items accompany the project so you can run it, inspect it and develop contributions. The MIT license on the code does not grant permission to reuse or redistribute these items as standalone assets or in a separate product. Please seek permission or supply replacements for those uses. This reservation applies only to rights held by the project authors. In particular it places no restrictions on the original CC0 recordings, public domain material or other third-party rights. The audio engine in `public/audio/rail.js` is MIT licensed.
+
+## Data and materials
+
+| Files or service | Source and terms |
+| --- | --- |
+| `public/data/city11.bin`, `city13.bin`, `courses.json`, `buildings.bin`, `sky.bin`, `riverside.bin` | Adapted databases from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Regional extract by [Geofabrik](https://download.geofabrik.de/asia/japan/kanto.html). Tiles from [OpenFreeMap](https://openfreemap.org/), © [OpenMapTiles](https://openmaptiles.org/). Machine-readable files and format notes are provided in `public/data/`. |
+| `public/data/rail.json`, `server/data/stops.json` | Processed [National Land Numerical Information railway data](https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html) from 国土交通省 and [Toei route records](https://ckan.odpt.org/dataset/r_route-toei) from 東京都交通局・公共交通オープンデータ協議会, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The project connected paths, calculated station centers and matched names, distances and identifiers. |
+| `server/data/toei.json`, `toei.json.gz`, Toei live feeds | 東京都交通局・公共交通オープンデータ協議会, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Timetables](https://ckan.odpt.org/dataset/r_train_timetable-toei) were converted to stop indices and times. The game interpolates [location reports](https://ckan.odpt.org/dataset/r_train_location-toei) and summarizes [service information](https://ckan.odpt.org/dataset/r_train_status-toei). |
+| Elevations and calendar | The project sampled [国土地理院 DEM10B](https://maps.gsi.go.jp/development/demtile.html), smoothed the vertical profile and converted [内閣府 holiday dates](https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html) to `server/data/holidays.json`. See [GSI terms](https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html) and [Public Data License 1.0](https://www.digital.go.jp/resources/open_data/public_data_license_v1.0). |
+| `server/data/metro-service.json` and Metro service indicators | Statistical simulation parameters based on historical service counts and pooled travel times. The project omits individual Metro timetables, observed Metro train positions, news text and official branding. The server classifies current [Tokyo Metro service information](https://www.tokyometro.jp/unkou/). No license to republish Tokyo Metro content is granted. See [Tokyo Metro site terms](https://www.tokyometro.jp/terms/index.html) before reusing sources or running another public service. |
+| `public/materials/` | [Poly Haven](https://polyhaven.com/license) CC0 textures and HDR environments. Individual credits and source links in `public/licenses/data.md`. |
+| `public/models/passengers/` | [Kenney Mini Characters 1](https://kenney.nl/assets/mini-characters-1) by Kenney (`kenney.nl`), released under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) (Public Domain). License included in `public/models/passengers/License.txt`. |
+| Original audio recordings | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) by [manuke](https://freesound.org/people/manuke/sounds/315896/), [RutgerMuller](https://freesound.org/people/RutgerMuller/sounds/364894/) ([second recording](https://freesound.org/people/RutgerMuller/sounds/364883/)) and [LamaMakesMusic](https://freesound.org/people/LamaMakesMusic/sounds/420655/). The project selected, filtered, looped and mixed excerpts. |
+
+## Dependencies
+
+The distribution includes notices under `public/licenses/` in source and `licenses/` in the built client. Three.js uses MIT. Lucide includes ISC and MIT notices. Inter, Noto Sans JP and Barlow Condensed use the SIL Open Font License. Additional references, model limitations and processing details are recorded in the Japanese data, train, art, live and audio notes there.
