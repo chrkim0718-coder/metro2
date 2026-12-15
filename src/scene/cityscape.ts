@@ -118,12 +118,16 @@ export class Skyline{
   private landmarks?:Batch
   private landmarkMode=''
   private corridor?:SeoulCorridor
+  private loading=false
+  private disposed=false
   constructor(scene:T.Scene,kit:Surfaces,c:Course){this.scene=scene;this.kit=kit;this.c=c}
   async load(){
-    if(!this.c.track.zones.some(z=>!z[1]))return
+    if(this.all.size||!this.c.track.zones.some(z=>!z[1]))return
+    this.loading=true
     this.envelope=new Clearance(this.c)
     this.corridor=new SeoulCorridor(this.scene,this.kit,this.c,this.envelope)
-    const [all,sky]=await Promise.all([cachedBuildings??=parseBuildings(),cachedSky??=parseSky(),this.corridor.load()])
+    const [all,sky]=await Promise.all([cachedBuildings??=parseBuildings(),cachedSky??=parseSky(),this.corridor.load(),this.kit.loadFacades()])
+    if(this.disposed)return
     this.all=all
     this.distant=sky
   }
@@ -271,7 +275,23 @@ export class Skyline{
     this.horizon.group.traverse(o=>{o.castShadow=false;o.receiveShadow=false})
   }
   update(d:number,mode:LightMode){
-    if(!this.all.size)return
+    if(!this.all.size){
+      if(!this.loading&&!this.disposed&&this.c.track.zones.some(z=>!z[1])){
+        const nearSurface=!this.c.tunnel(d)||!this.c.tunnel(d+900)||!this.c.tunnel(d-900)
+        if(nearSurface){
+          void this.load().then(()=>{
+            if(this.disposed)return
+            this.prepare(mode)?.dispose()
+            this.last=''
+            this.farKey=''
+          }).catch(err=>{
+            this.loading=false
+            console.warn('도시 경관 데이터를 불러오지 못했습니다',err)
+          })
+        }
+      }
+      return
+    }
     const p=this.c.frame(d)
     const i=Math.floor(p.x/tile),j=Math.floor(p.z/tile)
     const active=!this.c.tunnel(d)||!this.c.tunnel(d+335)||!this.c.tunnel(d-335)
@@ -358,6 +378,7 @@ export class Skyline{
     return h-.4
   }
   dispose(){
+    this.disposed=true
     this.horizon?.dispose()
     this.landmarks?.dispose()
     this.corridor?.dispose()

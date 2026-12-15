@@ -72,7 +72,7 @@ export interface ProgressEvent {
 }
 
 export const PROGRESS_STORAGE_KEY = 'seoulmetro2.progress.v1'
-export const STAMP_ICON_PATH = '/items/stamp.png'
+export const STAMP_ICON_PATH = '/items/stamp.webp'
 
 export const STAMP_STATIONS: readonly StampStationSpec[] = [
   { id: '시청', nameKo: '시청', nameEn: 'City Hall', code: '201' },
@@ -90,7 +90,7 @@ export const QUEST_ITEMS: Record<ItemId, ItemSpec> = {
     nameEn: 'Strange Gadget',
     descKo: '잡상인이 건네준 정체불명의 다기능 손전등 안마기',
     descEn: 'A mysterious multi-purpose flashlight massager from the peddler',
-    icon: '/items/strange_item.png',
+    icon: '/items/strange_item.webp',
   },
   prayer_card: {
     id: 'prayer_card',
@@ -98,7 +98,7 @@ export const QUEST_ITEMS: Record<ItemId, ItemSpec> = {
     nameEn: 'Prayer Card',
     descKo: '성수역까지 함께 타고 받은 따뜻한 축복 카드',
     descEn: 'A warm blessing card received after riding to Seongsu',
-    icon: '/items/prayer_card.png',
+    icon: '/items/prayer_card.webp',
   },
   gangnam_badge: {
     id: 'gangnam_badge',
@@ -106,7 +106,7 @@ export const QUEST_ITEMS: Record<ItemId, ItemSpec> = {
     nameEn: 'Gangnam Badge',
     descKo: '강남역에서 학생의 친구를 기다려주고 받은 기념 뱃지',
     descEn: 'A collector pin earned by waiting for a friend at Gangnam',
-    icon: '/items/gangnam_badge.png',
+    icon: '/items/gangnam_badge.webp',
   },
 }
 

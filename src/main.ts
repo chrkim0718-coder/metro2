@@ -131,7 +131,7 @@ async function init(){
         ${action('collapse','X',tr('패널 닫기','Collapse panel'),17,'hide-card')}
       </div>
       <div class="art" style="background:linear-gradient(135deg,#0d261a 0%,#006633 60%,#00a84d 100%)">
-        <img class="train-photo" src="/art/photo/${line.code}.jpg" alt="${escape(model)}" decoding="async">
+        <img class="train-photo" src="/art/photo/${line.code}.webp" alt="${escape(model)}" decoding="async">
         <div class="art-label"><strong>${model}</strong><span>${line.train.count}${tr('량 편성',' cars')}</span></div>
         <button class="switch-model" data-do="trains" title="${tr('운행 중인 열차 선택','Pick a train on this line')}">${icon('TrainFront',15)}${tr('열차 선택','Pick train')}${icon('ChevronRight',13)}</button>
       </div>

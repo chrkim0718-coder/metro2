@@ -28,9 +28,10 @@ const ramp = (a, b, x) => { const t = unit((x-a)/(b-a)); return t*t*(3-2*t) }
 const smooth = (a, b, t) => a + (b-a)*t
 const saturate = x => Math.abs(x) < .7 ? x : Math.sign(x) * (.7 + .23 * (1 - Math.exp((.7 - Math.abs(x)) / .23)))
 
-// Parse only our little-endian PCM16 bank. Keeping the source rate means the
-// same cues start on precisely the same sample at 44.1, 48 or 96 kHz output.
+// Parse little-endian PCM16 WAV bank, or accept pre-decoded interleaved Int16Array
+// (e.g. decoded from compressed field.mp3 on the main thread).
 function pcm16(wav) {
+  if (wav instanceof Int16Array) return wav
   const view = new DataView(wav)
   for (let i = 12; i + 8 <= view.byteLength;) {
     const tag = view.getUint32(i)

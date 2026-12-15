@@ -63,6 +63,10 @@ export class Station {
   private readonly seed:number
   private readonly group:T.Group
   private last=0
+  private stopCtx?:CanvasRenderingContext2D
+  private stopTex?:T.CanvasTexture
+  private stopMesh?:T.Mesh
+  private lastStopKey=''
   private jobs:(()=>void)[]=[]
   constructor(c:Course,kit:Surfaces,st:Platform,net:Network,scene:T.Scene,renderer?:T.WebGLRenderer){
     this.st=st;this.c=c;this.t=c.line.train
@@ -595,8 +599,75 @@ export class Station {
       const d=at-2.7+o*.15
       b.box('light',d,0,.01,.96,.008,.087,0xffbd36)
     }
+    // 3D 플랫폼 전방 정위치 정차 LED 표시기 (500 ~ -500 cm)
+    const indD=Math.min(z-.8,st.d+c.halfTrain+4.4)
+    const indX=side*(edge+.40)
+    const indY=2.68
+    b.pole('steel',indD,indX,floor+(indY-floor-.22)*.5,.055,Math.max(.6,indY-floor-.22),0x6f7378)
+    b.box('base',indD,indX,indY,.72,.44,.14,0x1b1e24)
+    b.box('steel',indD-.09,indX,indY+.23,.75,.026,.14,0x2a2e36)
+    const canvas=document.createElement('canvas')
+    canvas.width=256;canvas.height=148
+    const ctx=canvas.getContext('2d')!
+    const tex=new T.CanvasTexture(canvas)
+    tex.colorSpace=T.SRGBColorSpace
+    const mat=new T.MeshBasicMaterial({map:tex,toneMapped:false})
+    const mesh=new T.Mesh(new T.PlaneGeometry(.66,.38),mat)
+    const p=c.frame(indD-.075)
+    mesh.position.set(p.x-p.dz*indX,p.y+indY,p.z+p.dx*indX)
+    mesh.rotation.set(0,p.yaw,0,'YXZ')
+    this.group.add(mesh)
+    this.stopCtx=ctx;this.stopTex=tex;this.stopMesh=mesh
+    this.drawStopIndicator(Infinity)
   }
-  update(open:number){
+  private drawStopIndicator(remaining:number){
+    const ctx=this.stopCtx,tex=this.stopTex
+    if(!ctx||!tex)return
+    const active=Number.isFinite(remaining)&&remaining<=12&&remaining>=-8
+    const cm=active?Math.max(-500,Math.min(500,Math.round(remaining*100))):9999
+    const state=!active?'idle':cm<-125?'over':cm<=125?'ok':remaining>5?'far':'near'
+    const text=!active?'---':String(cm)
+    const key=state+':'+text
+    if(key===this.lastStopKey)return
+    this.lastStopKey=key
+    const w=256,h=148
+    ctx.fillStyle='#0a0d11'
+    ctx.fillRect(0,0,w,h)
+    // Top LED status bar (matches real Korean subway stop indicator)
+    const barColor=state==='ok'?'#1ee668':state==='over'?'#ff3030':state==='near'?'#ffae00':state==='far'?'#8a5a00':'#1e2329'
+    const barGlow=state==='ok'?'#6bff9f':state==='over'?'#ff8080':state==='near'?'#ffe066':barColor
+    ctx.save()
+    ctx.fillStyle=barColor
+    if(state!=='idle'){ctx.shadowColor=barColor;ctx.shadowBlur=16}
+    ctx.beginPath()
+    ctx.roundRect(14,12,w-28,50,6)
+    ctx.fill()
+    if(state!=='idle'&&state!=='far'){
+      ctx.fillStyle=barGlow
+      ctx.globalAlpha=0.45
+      ctx.beginPath()
+      ctx.roundRect(22,18,w-44,18,4)
+      ctx.fill()
+    }
+    ctx.restore()
+    // Bottom LED numeric readout (500 ~ -500 cm)
+    ctx.fillStyle='#05070a'
+    ctx.beginPath()
+    ctx.roundRect(14,72,w-28,64,6)
+    ctx.fill()
+    const digitColor=state==='ok'?'#3cff82':state==='over'?'#ff4444':state==='near'?'#ffc42e':state==='far'?'#997324':'#2b313a'
+    ctx.save()
+    ctx.font='700 54px "Barlow Condensed","Inter Variable",monospace'
+    ctx.textAlign='center'
+    ctx.textBaseline='middle'
+    ctx.fillStyle=digitColor
+    if(state!=='idle'){ctx.shadowColor=digitColor;ctx.shadowBlur=12}
+    ctx.fillText(text,w/2,106)
+    ctx.restore()
+    tex.needsUpdate=true
+  }
+  update(open:number,remaining=Infinity){
+    this.drawStopIndicator(remaining)
     if(Math.abs(open-this.last)<.0001)return
     const distance=open*Math.max(.93,this.t.doorWidth*.5+.17)
     this.slideA.slide(-distance);this.slideB.slide(distance)
@@ -605,6 +676,12 @@ export class Station {
   }
   dispose(){
     this.jobs.length=0
+    if(this.stopMesh){
+      this.stopMesh.geometry.dispose()
+      ;(this.stopMesh.material as T.Material).dispose()
+      this.stopTex?.dispose()
+      this.stopMesh=undefined;this.stopTex=undefined;this.stopCtx=undefined
+    }
     this.group.removeFromParent();this.labels.dispose()
     this.batch.dispose();this.slideA.dispose();this.slideB.dispose();this.steps.dispose()
   }

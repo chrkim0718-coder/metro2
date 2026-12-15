@@ -71,10 +71,30 @@ export class RailAudio {
       if (!response.ok) throw Error(file + ' HTTP ' + response.status)
       return response
     }
-    const [index, pcm] = await Promise.all([
-      load('regions.json').then(r=>r.json()), load('field.wav').then(r=>r.arrayBuffer()),
+    const [rawIndex, encoded] = await Promise.all([
+      load('regions.json').then(r=>r.json()), load('field.mp3').then(r=>r.arrayBuffer()),
     ])
     if (signal.aborted) return
+    const decoded = await ctx.decodeAudioData(encoded)
+    if (signal.aborted) return
+    const frames = decoded.length
+    const left = decoded.getChannelData(0)
+    const right = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : left
+    const pcm = new Int16Array(frames * 2)
+    for (let i = 0; i < frames; i++) {
+      const l = Math.max(-1, Math.min(1, left[i]))
+      const r = Math.max(-1, Math.min(1, right[i]))
+      pcm[i * 2] = l < 0 ? Math.round(l * 32768) : Math.round(l * 32767)
+      pcm[i * 2 + 1] = r < 0 ? Math.round(r * 32768) : Math.round(r * 32767)
+    }
+    const scale = decoded.sampleRate / rawIndex.rate
+    const regions: Record<string, [number, number]> = {}
+    for (const [key, [start, count]] of Object.entries(rawIndex.regions as Record<string, [number, number]>)) {
+      const s = Math.min(frames - 1, Math.max(0, Math.round(start * scale)))
+      const n = Math.min(frames - s, Math.max(1, Math.round(count * scale)))
+      regions[key] = [s, n]
+    }
+    const index = { rate: decoded.sampleRate, regions }
     const { code, length } = this.line.train
     const config = { code, length, index, pcm }
     if (ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
@@ -90,7 +110,7 @@ export class RailAudio {
           numberOfInputs:0, numberOfOutputs:1, outputChannelCount:[2],
           processorOptions:{ code, length },
         })
-        node.port.postMessage({ type:'bank', index, pcm }, [pcm])
+        node.port.postMessage({ type:'bank', index, pcm }, [pcm.buffer])
         this.connected = node
         this.post = msg => node.port.postMessage(msg)
       } catch (error) {

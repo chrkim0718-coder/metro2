@@ -135,6 +135,15 @@ export class Hud {
             </div>
           </div>
         </div>
+        <div id="stop-indicator" class="stop-indicator" hidden>
+          <div class="stop-lamp"></div>
+          <div class="stop-readout"><strong id="stop-cm">500</strong><small>cm</small></div>
+          <div class="stop-scale">
+            <span class="stop-zone"></span>
+            <i id="stop-pin" class="stop-pin"></i>
+          </div>
+          <div id="stop-tag" class="stop-tag"></div>
+        </div>
         <div class="drive-bottom">
           ${gaugeHTML()}
           <div class="views-and-action">
@@ -454,6 +463,21 @@ export class Hud {
     const side=sim.phase==='open'||sim.phase==='opening'?(sim.current.side>0?tr('오른쪽 문 · ',' · right'):tr('왼쪽 문 · ',' · left')):''
     $('span',state).textContent=isEnglish()?label+side:side+label
     state.classList.toggle('alarm',sim.phase==='missed'||sim.overLimit&&sim.phase==='driving')
+    const refStation=sim.phase==='stopped'?sim.current:sim.target
+    const stopDist=refStation.d-sim.position
+    const stopEl=$('#stop-indicator')
+    const showStop=(sim.phase==='driving'||sim.phase==='missed'||sim.phase==='stopped')&&stopDist<=6&&stopDist>=-6
+    stopEl.hidden=!showStop
+    if(showStop){
+      const cm=Math.max(-500,Math.min(500,Math.round(stopDist*100)))
+      const state=cm<-125?'over':cm<=125?'ok':stopDist>5?'far':'near'
+      stopEl.dataset.state=state
+      stopEl.dataset.side=refStation.side<0?'left':'right'
+      this.put('stop-cm',String(cm))
+      this.put('stop-tag',state==='ok'?tr('정위치','ON MARK'):state==='over'?tr('초과','OVERSHOT'):tr('정지선 접근','APPROACH'))
+      const pct=((500-cm)/1000)*100
+      $('#stop-pin').style.left=Math.max(0,Math.min(100,pct))+'%'
+    }
     const ideal=Math.round(sim.reference)
     const brake=sim.phase==='driving'&&v>ideal+2&&!sim.driverAssist
     const cue=sim.phase==='missed'?tr('정지 위치를 수정해 주세요','Adjust your stopping position'):

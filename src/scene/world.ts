@@ -135,9 +135,10 @@ export class RailWorld {
   async open(progress:(message:string)=>void){
     progress(tr('선로와 재질 불러오는 중','Loading track and materials'))
     const sim=this.sim
+    const nearSurface=!this.course.tunnel(sim.position)||!this.course.tunnel(sim.position+900)||!this.course.tunnel(sim.position-900)
     await Promise.all([
       this.kit.load(v=>{if(!this.closed)progress(tr('조명과 재질 · ','Lighting and materials · ')+Math.round(v*100)+'%')},false),
-      this.city.load(),this.rivers.load(),preloadTrainAds(),
+      nearSurface?this.city.load():Promise.resolve(),this.rivers.load(),preloadTrainAds(),
       document.fonts.load('700 45px "Inter Variable"','1234567890 SEOUL SUBWAY'),
       document.fonts.load('600 30px "Barlow Condensed"','0123456789 Line 2')
     ])
@@ -531,7 +532,7 @@ export class RailWorld {
         const immediate=!this.loaded||s.st.d-d<435
         if(budget||immediate){s.prepare(immediate);budget=false}
       }
-      if(!s.pending)s.update(s.st.index===this.sim.current.index?this.sim.doors:0)
+      if(!s.pending)s.update(s.st.index===this.sim.current.index?this.sim.doors:0,s.st.d-this.sim.position)
     }
     this.city.update(d,this.day)
     this.rivers.update(d,this.sim.elapsed,this.day)

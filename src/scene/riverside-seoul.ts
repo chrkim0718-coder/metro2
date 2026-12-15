@@ -17,7 +17,7 @@ function loadCorridor(): Promise<CorridorData> {
 
 let cachedAtlas: Promise<T.Texture> | undefined
 function loadTreeAtlas(): Promise<T.Texture> {
-  return cachedAtlas ??= new T.TextureLoader().loadAsync('/art/riverside-trees.png').then(tex => {
+  return cachedAtlas ??= new T.TextureLoader().loadAsync('/art/riverside-trees.webp').then(tex => {
     tex.colorSpace = T.SRGBColorSpace
     tex.anisotropy = 4
     return tex
