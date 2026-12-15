@@ -41,10 +41,11 @@ async function init(){
   const close=()=>{if(dlg.open)dlg.close();$('#layers').hidden=true}
   const status=()=>serviceDialog(net,feed)
   function tools(){
+    const silent=prefs.muted||(prefs.volume===0&&(!prefs.bgm||prefs.bgmVolume===0))
     all('.sound').forEach(el=>{
-      el.innerHTML=volumeIcon(prefs.muted||!prefs.volume)
-      el.setAttribute('aria-pressed',String(!prefs.muted&&!!prefs.volume))
-      el.title=prefs.muted?tr('소리 켜기 (M)','Unmute (M)'):tr('소리 끄기 (M)','Mute (M)')
+      el.innerHTML=volumeIcon(silent)
+      el.setAttribute('aria-pressed',String(!silent))
+      el.title=silent?tr('소리 켜기 (M)','Unmute (M)'):tr('소리 끄기 (M)','Mute (M)')
       el.setAttribute('aria-label',el.title)
     })
     all('.full').forEach(el=>el.innerHTML=icon(document.fullscreenElement?'Minimize':'Fullscreen',19))
@@ -208,7 +209,7 @@ async function init(){
   }
   function sound(){
     prefs.muted=!prefs.muted
-    if(!prefs.muted&&!prefs.volume)prefs.volume=.5
+    if(!prefs.muted&&!prefs.volume&&(!prefs.bgm||!prefs.bgmVolume))prefs.volume=.5
     savePrefs();tools();active?.applySettings()
     if(!active)toast(prefs.muted?tr('사운드를 껐습니다','Sound off'):tr('열차 사운드를 켰습니다','Train sounds on'),1700)
   }
@@ -217,6 +218,14 @@ async function init(){
   }
   function preference(k:keyof Preferences,v:string){
     Object.assign(prefs,{[k]:v==='true'?true:v==='false'?false:v})
+    if(k==='bgm'){
+      if(prefs.bgm&&prefs.bgmVolume===0)prefs.bgmVolume=.65
+      const pct=prefs.bgm?Math.round(prefs.bgmVolume*100):0
+      const slider=document.querySelector<HTMLInputElement>('[data-range=bgmVolume]')
+      if(slider)slider.value=String(pct)
+      const val=document.querySelector('#bgm-vol-val')
+      if(val)val.textContent=pct+'%'
+    }
     all('[data-pref="'+k+'"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.val===v)))
     savePrefs();tools();active?.applySettings()
     const dbg=document.querySelector('#passenger-debug')
@@ -361,8 +370,16 @@ async function init(){
   app.addEventListener('input',ev=>{
     const el=ev.target as HTMLInputElement
     if(el.dataset.range==='volume'){
-      prefs.volume=Number(el.value)*.01;prefs.muted=prefs.volume===0
+      prefs.volume=Number(el.value)*.01
+      if(prefs.volume>0)prefs.muted=false
       $('#vol-val').textContent=el.value+'%';tools();savePrefs();active?.applySettings()
+    }else if(el.dataset.range==='bgmVolume'){
+      prefs.bgmVolume=Number(el.value)*.01
+      prefs.bgm=prefs.bgmVolume>0
+      if(prefs.bgmVolume>0)prefs.muted=false
+      $('#bgm-vol-val').textContent=el.value+'%'
+      all('[data-pref=bgm]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.val===String(prefs.bgm))))
+      tools();savePrefs();active?.applySettings()
     }
   })
   window.addEventListener('keydown',ev=>{

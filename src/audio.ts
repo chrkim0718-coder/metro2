@@ -138,7 +138,7 @@ export class RailAudio {
     this.connected.connect(ctx.destination)
   }
   update(sim:Simulation, camera:Listener, paused:boolean, volume:number, rate:number, car = 0, passing = Infinity,
-    bgmEnabled = true, weather:WeatherKind = 'clear', light = 'real') {
+    bgmEnabled = true, weather:WeatherKind = 'clear', light = 'real', bgmVolume = volume) {
     if (!this.ctx || this.abort.signal.aborted) return
     this.lastVolume = paused ? 0 : volume
     if (this.npcAudio) {
@@ -151,6 +151,7 @@ export class RailAudio {
       paused,
       volume,
       bgmEnabled,
+      bgmVolume,
       weather,
       light,
       inTunnel: !!this.latest.tunnel,

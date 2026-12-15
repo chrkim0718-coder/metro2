@@ -147,10 +147,13 @@ export function passengerDebugHtml(stats?:PassengerStats){
 export function settings(stats?:PassengerStats){
   const pills=(key:keyof Preferences,opts:[string,string][])=>`<div class="pills">${opts.map(([v,k])=>`<button data-pref="${key}" data-val="${v}" aria-pressed="${String(prefs[key])===v}">${k}</button>`).join('')}</div>`
   const toggle:[string,string][]=[['true',tr('켜기','On')],['false',tr('끄기','Off')]]
-  const volume=tr('음량','Volume')
+  const sfxLabel=tr('효과음 음량','Sound effects (SFX)')
+  const bgmLabel=tr('배경음악 음량 (BGM)','Background music (BGM)')
+  const bgmPct=prefs.bgm?Math.round(prefs.bgmVolume*100):0
   modal(tr('설정','Settings'),`
-    <h3>${volume}</h3><div class="slider">${action('sound','Volume2',tr('사운드','Sound'),20,'sound')}<input type="range" aria-label="${volume}" data-range="volume" min="0" max="100" value="${Math.round(prefs.volume*100)}"><span id="vol-val">${Math.round(prefs.volume*100)}%</span></div>
-    <h3>${tr('배경 음악 (BGM)','Background music')}</h3>${pills('bgm',toggle)}
+    <h3>${sfxLabel}</h3><div class="slider">${action('sound','Volume2',tr('전체 음소거','Mute all'),20,'sound')}<input type="range" aria-label="${sfxLabel}" data-range="volume" min="0" max="100" value="${Math.round(prefs.volume*100)}"><span id="vol-val">${Math.round(prefs.volume*100)}%</span></div>
+    <h3>${bgmLabel}</h3><div class="slider">${icon('Music',18)}<input type="range" aria-label="${bgmLabel}" data-range="bgmVolume" min="0" max="100" value="${bgmPct}"><span id="bgm-vol-val">${bgmPct}%</span></div>
+    ${pills('bgm',toggle)}
     <h3>${tr('그래픽 품질','Graphics')}</h3>${pills('quality',[['auto',tr('자동','Auto')],['high',tr('고화질','High')],['low',tr('저사양','Low')]])}
     <h3>${tr('시간대 조명 (O)','Outdoor lighting (O)')}</h3>${pills('light',TIME_PRESETS.map(p=>[p.id,tr(p.ko,p.en)]))}
     <h3>${tr('날씨 효과 (K)','Weather (K)')}</h3>${pills('weather',WEATHER_PRESETS.map(w=>[w.id,tr(w.ko,w.en)]))}

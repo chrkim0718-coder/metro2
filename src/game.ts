@@ -159,7 +159,7 @@ export class Game {
     if(s.phase==='end')this.pause(true)
   }
   private playAudio(){
-    if(this.sim&&this.world)this.audio.update(this.sim,this.world.mode,this.stage!=='on',prefs.muted?0:prefs.volume,this.rate,this.world.listenerCar,this.world.traffic?.distance,prefs.bgm,prefs.weather,prefs.light)
+    if(this.sim&&this.world)this.audio.update(this.sim,this.world.mode,this.stage!=='on',prefs.muted?0:prefs.volume,this.rate,this.world.listenerCar,this.world.traffic?.distance,prefs.bgm,prefs.weather,prefs.light,prefs.muted?0:prefs.bgmVolume)
   }
   private install(){
     const signal=this.abort.signal

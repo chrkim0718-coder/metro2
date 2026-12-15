@@ -206,6 +206,7 @@ export class SoundtrackPlayer {
     paused: boolean
     volume: number
     bgmEnabled: boolean
+    bgmVolume?: number
     weather: WeatherKind
     light: string
     inTunnel: boolean
@@ -219,7 +220,7 @@ export class SoundtrackPlayer {
   }) {
     if (this.disposed) return
     const {
-      paused, volume, bgmEnabled, weather, light, inTunnel, speed, elapsed,
+      paused, volume, bgmEnabled, bgmVolume, weather, light, inTunnel, speed, elapsed,
       driving = false, targetCode = '', remaining = Infinity, progress = 0, camera = 'cab',
     } = opts
 
@@ -245,9 +246,10 @@ export class SoundtrackPlayer {
     }
 
     // 1. BGM track selection & smooth volume ramp (ducks smoothly during station announcements)
+    const effectiveBgm = bgmEnabled ? Math.max(0, Math.min(1, bgmVolume ?? volume)) : 0
     const nextCombo = resolveBgmCombo(weather, light)
     const duck = this.voicePlaying ? 0.28 : this.cabinEventPlaying ? 0.52 : 1.0
-    const targetBgm = !paused && bgmEnabled && volume > 0.001 ? Math.min(0.42, volume * 0.34) * duck : 0
+    const targetBgm = !paused && effectiveBgm > 0.001 ? Math.min(0.55, effectiveBgm * 0.45) * duck : 0
 
     // Occasional Seoul Line 2 ambient cabin events (preacher / peddler / loud phone call)
     // Events occur in the passenger cabin, and remain audible from every camera view.
@@ -291,7 +293,7 @@ export class SoundtrackPlayer {
       }
     }
 
-    if (bgmEnabled && volume > 0.001 && !paused) {
+    if (effectiveBgm > 0.001 && !paused) {
       if (!this.bgmEl || (nextCombo !== this.combo && (!this.bgmKey || !(COMBO_POOLS[nextCombo] ?? []).includes(this.bgmKey)))) {
         this.combo = nextCombo
         this.startTrack(pickBgmTrack(nextCombo, this.bgmKey))

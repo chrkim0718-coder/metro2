@@ -4,7 +4,7 @@ import {TrainFront,TrainFrontTunnel, TramFront, Map as MapIcon, Activity, Volume
  Gauge, Armchair, Users, Gamepad2, Pause, Play, FastForward, RotateCcw, RefreshCw, Info, Clock, WifiOff, DoorOpen, DoorClosed,
  Camera, Navigation, PersonStanding, MapPin, Keyboard, CircleAlert, Ellipsis, Eye, EyeOff, Zap, Move, ChevronsUp, ChevronsDown,
  ListFilter, Route, MousePointer2, PanelLeftClose, PanelLeftOpen, Sun, Moon, Sunset, CircleCheck, ExternalLink,
- Cloud, CloudRain, CloudLightning, Snowflake, Wind} from 'lucide'
+ Cloud, CloudRain, CloudLightning, Snowflake, Wind, Music} from 'lucide'
 import {type Line,type Feed,type Vehicle} from './lines.ts'
 import {displayCode,displayText,operatorSvg} from './identity.ts'
 import {tr,operatorName,stationName,isEnglish} from './i18n.ts'
@@ -15,7 +15,7 @@ const icons={TrainFront,TrainFrontTunnel,TramFront,MapIcon,Activity,Volume2,Volu
  Gauge,Armchair,Users,Gamepad2,Pause,Play,FastForward,RotateCcw,RefreshCw,Info,Clock,WifiOff,DoorOpen,DoorClosed,
  Camera,Navigation,PersonStanding,MapPin,Keyboard,CircleAlert,Ellipsis,Eye,EyeOff,Zap,Move,ChevronsUp,ChevronsDown,
  ListFilter, Route, MousePointer2, PanelLeftClose, PanelLeftOpen, Sun, Moon, Sunset,CircleCheck,ExternalLink,
- Cloud, CloudRain, CloudLightning, Snowflake, Wind}
+ Cloud, CloudRain, CloudLightning, Snowflake, Wind, Music}
 export type Icon=keyof typeof icons
 export const icon=(name:Icon,size=18,width=1.85)=>`<svg aria-hidden="true" class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" fill="none">${icons[name].map(([tag,attrs])=>'<'+tag+' '+Object.entries(attrs).map(([k,v])=>k+'="'+v+'"').join(' ')+'/>').join('')}</svg>`
 export const $=<T extends HTMLElement=HTMLElement>(selector:string,root:ParentNode=document):T=>root.querySelector<T>(selector)!
@@ -39,8 +39,8 @@ export const rowText=(t:Vehicle,line:Line)=>stationName(line.stops[t.from])+(t.t
 export const dataBadge=(t:Vehicle)=>`<em class="src ${t.basis}">${basis(t)}</em>`
 export const volumeIcon=(muted:boolean)=>icon(muted?'VolumeOff':'Volume2',19)
 export function clockText(t:string){return t.slice(0,5)+'<small>'+t.slice(5)+'</small>'}
-export type Preferences={muted:boolean;volume:number;bgm:boolean;quality:'auto'|'high'|'low';light:'real'|'sunrise'|'day'|'golden'|'dusk'|'twilight'|'night';weather:'clear'|'cloudy'|'misty'|'overcast'|'wind'|'rain'|'storm'|'thunder'|'snow';assist:boolean;shake:boolean;passengers:boolean;passengerDensity:'low'|'normal'|'high';passengerCrowd:'rush'|'normal'|'late';passengerAnim:boolean}
-export const defaults:Preferences={muted:false,volume:.74,bgm:true,quality:'auto',light:'real',weather:'clear',assist:false,shake:true,passengers:true,passengerDensity:'normal',passengerCrowd:'normal',passengerAnim:true}
+export type Preferences={muted:boolean;volume:number;bgm:boolean;bgmVolume:number;quality:'auto'|'high'|'low';light:'real'|'sunrise'|'day'|'golden'|'dusk'|'twilight'|'night';weather:'clear'|'cloudy'|'misty'|'overcast'|'wind'|'rain'|'storm'|'thunder'|'snow';assist:boolean;shake:boolean;passengers:boolean;passengerDensity:'low'|'normal'|'high';passengerCrowd:'rush'|'normal'|'late';passengerAnim:boolean}
+export const defaults:Preferences={muted:false,volume:.74,bgm:true,bgmVolume:.65,quality:'auto',light:'real',weather:'clear',assist:false,shake:true,passengers:true,passengerDensity:'normal',passengerCrowd:'normal',passengerAnim:true}
 export const prefs:Preferences={...defaults}
 try{Object.assign(prefs,JSON.parse(localStorage.getItem('seoul2:prefs:v1')||'{}'))}catch{}
 export function savePrefs(){try{localStorage.setItem('seoul2:prefs:v1',JSON.stringify(prefs))}catch{}}
