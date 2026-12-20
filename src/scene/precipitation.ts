@@ -42,26 +42,6 @@ interface GlassPane {
   heightM: number
 }
 
-interface ExtRain {
-  x: number
-  y: number
-  depth: number
-  len: number
-  speed: number
-  alpha: number
-}
-
-interface SnowFlake {
-  x: number
-  y: number
-  depth: number
-  r: number
-  vy: number
-  phase: number
-  sway: number
-  alpha: number
-}
-
 interface WindStreak {
   x: number
   y: number
@@ -100,6 +80,123 @@ export interface PrecipFrame {
   train: TrainWindowSpec
 }
 
+const SNOW_COUNT = 2600
+const RAIN_COUNT = 2400
+
+function makePrecipField(count: number, boxX: number, boxY: number, boxZ: number, isSnow: boolean): T.Points {
+  const geo = new T.BufferGeometry()
+  const pos = new Float32Array(count * 3)
+  const seed = new Float32Array(count * 4)
+  for (let i = 0; i < count; i++) {
+    pos[i * 3] = (Math.random() - 0.5) * boxX
+    pos[i * 3 + 1] = (Math.random() - 0.5) * boxY
+    pos[i * 3 + 2] = (Math.random() - 0.5) * boxZ
+    seed[i * 4] = Math.random()
+    seed[i * 4 + 1] = Math.random()
+    seed[i * 4 + 2] = Math.random()
+    seed[i * 4 + 3] = Math.random()
+  }
+  geo.setAttribute('position', new T.BufferAttribute(pos, 3))
+  geo.setAttribute('aSeed', new T.BufferAttribute(seed, 4))
+
+  const mat = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    blending: isSnow ? T.NormalBlending : T.AdditiveBlending,
+    uniforms: {
+      uTime: {value: 0},
+      uCamPos: {value: new T.Vector3()},
+      uBox: {value: new T.Vector3(boxX, boxY, boxZ)},
+      uColor: {value: new T.Color(isSnow ? 0xeaf2fb : 0xcad8ea)},
+      uOpacity: {value: 0},
+      uPixelRatio: {value: 1},
+      uWind: {value: new T.Vector3(0.8, isSnow ? -1.9 : -19.5, 0.3)},
+      uScale: {value: isSnow ? 1.0 : 1.0},
+    },
+    vertexShader: /* glsl */ `
+      attribute vec4 aSeed;
+      uniform float uTime;
+      uniform vec3 uCamPos;
+      uniform vec3 uBox;
+      uniform float uPixelRatio;
+      uniform vec3 uWind;
+      uniform float uScale;
+      varying float vAlpha;
+      varying float vSeed;
+      varying float vDist;
+
+      void main() {
+        vec3 p = position;
+        float speedMul = 0.68 + aSeed.x * 0.72;
+        vec3 drift = uWind * uTime * speedMul;
+        ${
+          isSnow
+            ? `
+          float sway = sin(uTime * (0.9 + aSeed.y * 0.9) + aSeed.z * 6.2831) * (0.55 + aSeed.w * 0.85);
+          float swayZ = cos(uTime * (0.7 + aSeed.w * 0.8) + aSeed.x * 6.2831) * (0.45 + aSeed.y * 0.75);
+          p.x += drift.x + sway;
+          p.y += drift.y;
+          p.z += drift.z + swayZ;
+        `
+            : `
+          p += drift;
+        `
+        }
+        // Wrap smoothly around camera in 3D world space
+        vec3 rel = mod(p - uCamPos + uBox * 0.5, uBox) - uBox * 0.5;
+        vec3 world = uCamPos + rel;
+        vec4 mv = modelViewMatrix * vec4(world, 1.0);
+        float dist = length(mv.xyz);
+        vDist = dist;
+        vSeed = aSeed.w;
+        float nearFade = smoothstep(1.1, 3.2, dist);
+        float farFade = 1.0 - smoothstep(uBox.x * 0.28, uBox.x * 0.5, dist);
+        vAlpha = nearFade * farFade * (0.42 + 0.48 * aSeed.y);
+        float baseSize = ${isSnow ? '(4.8 + aSeed.x * 7.2)' : '(5.5 + aSeed.x * 6.5)'} * uScale;
+        gl_PointSize = clamp(baseSize * uPixelRatio * (18.0 / max(dist, 2.0)), 1.0, ${isSnow ? '18.0' : '22.0'});
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying float vAlpha;
+      varying float vSeed;
+      varying float vDist;
+
+      void main() {
+        vec2 uv = gl_PointCoord - 0.5;
+        ${
+          isSnow
+            ? `
+          float d = length(uv);
+          if (d > 0.5) discard;
+          float soft = pow(max(0.0, 1.0 - d * 2.0), 1.65);
+          float core = smoothstep(0.24, 0.0, d) * 0.35;
+          gl_FragColor = vec4(uColor, (soft + core) * vAlpha * uOpacity);
+        `
+            : `
+          // Elongated raindrop streak
+          float streakX = abs(uv.x + uv.y * 0.22);
+          float maskX = smoothstep(0.095, 0.0, streakX);
+          float maskY = smoothstep(0.5, 0.06, abs(uv.y));
+          float a = maskX * maskY * vAlpha * uOpacity * 0.72;
+          if (a < 0.01) discard;
+          gl_FragColor = vec4(uColor, a);
+        `
+        }
+      }
+    `,
+  })
+
+  const pts = new T.Points(geo, mat)
+  pts.frustumCulled = false
+  pts.renderOrder = 8
+  pts.visible = false
+  return pts
+}
+
 export class PrecipitationOverlay {
   private readonly canvas: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
@@ -112,12 +209,14 @@ export class PrecipitationOverlay {
   private nextFlash = 2.5
   private bolt: Bolt | null = null
   private lastWindSign = -1
+  private wiperPhase = 0
+
+  private snowField: T.Points
+  private rainField: T.Points
 
   private readonly microDrops: MicroDrop[] = []
   private readonly movingDrops: MovingDrop[] = []
   private readonly trailDrops: TrailDrop[] = []
-  private readonly extRain: ExtRain[] = []
-  private readonly snowFlakes: SnowFlake[] = []
   private readonly windStreaks: WindStreak[] = []
 
   private readonly _v = new T.Vector3()
@@ -127,6 +226,7 @@ export class PrecipitationOverlay {
   private readonly _mvp = new T.Matrix4()
   private readonly _vp = new T.Matrix4()
   private readonly visiblePanes: GlassPane[] = []
+  private readonly _invCar = new T.Matrix4()
 
   private readonly onResize = () => this.resize()
 
@@ -137,8 +237,16 @@ export class PrecipitationOverlay {
       'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:2;opacity:1;display:none;'
     document.body.appendChild(this.canvas)
     this.ctx = this.canvas.getContext('2d')!
+    this.snowField = makePrecipField(SNOW_COUNT, 68, 32, 68, true)
+    this.rainField = makePrecipField(RAIN_COUNT, 58, 34, 58, false)
+    this.snowField.name = 'seoul-3d-snow'
+    this.rainField.name = 'seoul-3d-rain'
     window.addEventListener('resize', this.onResize)
     this.resize()
+  }
+
+  attachScene(scene: T.Scene) {
+    scene.add(this.snowField, this.rainField)
   }
 
   get lightning(): number {
@@ -154,6 +262,8 @@ export class PrecipitationOverlay {
       nextMode === 'thunder' ||
       nextMode === 'snow'
     this.canvas.style.display = active ? 'block' : 'none'
+    this.snowField.visible = nextMode === 'snow'
+    this.rainField.visible = nextMode === 'rain' || nextMode === 'storm' || nextMode === 'thunder'
     if (!active) {
       this._lightning = 0
       this.bolt = null
@@ -180,16 +290,12 @@ export class PrecipitationOverlay {
     this.microDrops.length = 0
     this.movingDrops.length = 0
     this.trailDrops.length = 0
-    this.extRain.length = 0
-    this.snowFlakes.length = 0
     this.windStreaks.length = 0
 
     const {width, height, dpr} = this
     const areaScale = Math.min(1.6, Math.max(0.75, (window.innerWidth * window.innerHeight) / (1280 * 720)))
     const microCount = 260
-    const movingCount = 48
-    const extRainCount = Math.round(340 * areaScale)
-    const snowCount = Math.round(380 * areaScale)
+    const movingCount = 52
     const windCount = Math.round(140 * areaScale)
 
     for (let i = 0; i < microCount; i++) {
@@ -202,7 +308,7 @@ export class PrecipitationOverlay {
     }
 
     for (let i = 0; i < movingCount; i++) {
-      const big = Math.random() < 0.4
+      const big = Math.random() < 0.42
       this.movingDrops.push({
         u: Math.random(),
         v: Math.random(),
@@ -210,32 +316,6 @@ export class PrecipitationOverlay {
         speedMul: (big ? 1.2 : 0.8) + Math.random() * 0.7,
         tail: big ? 0.09 + Math.random() * 0.08 : 0.045 + Math.random() * 0.045,
         wobble: Math.random() * Math.PI * 2,
-      })
-    }
-
-    for (let i = 0; i < extRainCount; i++) {
-      const depth = 0.35 + Math.random() * 0.65
-      this.extRain.push({
-        x: Math.random() * width,
-        y: Math.random() * height,
-        depth,
-        len: (22 + Math.random() * 32) * depth * dpr,
-        speed: (18 + Math.random() * 14) * depth * dpr,
-        alpha: 0.2 + depth * 0.3,
-      })
-    }
-
-    for (let i = 0; i < snowCount; i++) {
-      const depth = 0.3 + Math.random() * 0.7
-      this.snowFlakes.push({
-        x: Math.random() * width,
-        y: Math.random() * height,
-        depth,
-        r: (1.3 + Math.random() * 2.2) * depth * dpr,
-        vy: (1.4 + Math.random() * 1.8) * depth * dpr,
-        phase: Math.random() * Math.PI * 2,
-        sway: (0.7 + Math.random() * 1.1) * dpr,
-        alpha: 0.32 + depth * 0.42,
       })
     }
 
@@ -250,6 +330,39 @@ export class PrecipitationOverlay {
         phase: Math.random() * Math.PI * 2,
         alpha: 0.14 + depth * 0.24,
       })
+    }
+  }
+
+  private update3DField(frame: PrecipFrame) {
+    const isSnow = this.mode === 'snow'
+    const isRain = this.mode === 'rain' || this.mode === 'storm' || this.mode === 'thunder'
+    this.snowField.visible = isSnow && !frame.inTunnel
+    this.rainField.visible = isRain && !frame.inTunnel
+    if (frame.inTunnel) return
+
+    const camPos = frame.camera.position
+    const speed = frame.speed
+    if (isSnow) {
+      const mat = this.snowField.material as T.ShaderMaterial
+      mat.uniforms.uTime.value = this.time
+      mat.uniforms.uCamPos.value.copy(camPos)
+      mat.uniforms.uPixelRatio.value = this.dpr
+      mat.uniforms.uOpacity.value = 0.88
+      mat.uniforms.uWind.value.set(0.9 + speed * 0.08, -(1.85 + speed * 0.03), 0.35)
+      if (frame.lamps > 0.45) mat.uniforms.uColor.value.setHex(0xb8cbe2)
+      else mat.uniforms.uColor.value.setHex(0xf2f7fc)
+    } else if (isRain) {
+      const isStorm = this.mode === 'storm' || this.mode === 'thunder'
+      const mat = this.rainField.material as T.ShaderMaterial
+      mat.uniforms.uTime.value = this.time
+      mat.uniforms.uCamPos.value.copy(camPos)
+      mat.uniforms.uPixelRatio.value = this.dpr
+      mat.uniforms.uOpacity.value = isStorm ? 0.9 : 0.68
+      mat.uniforms.uScale.value = isStorm ? 1.25 : 1.0
+      mat.uniforms.uWind.value.set(isStorm ? -4.8 : -2.1, isStorm ? -26 : -19.5, -speed * 0.25)
+      if (this._lightning > 0.05) mat.uniforms.uColor.value.setHex(0xeaf2ff)
+      else if (frame.lamps > 0.45) mat.uniforms.uColor.value.setHex(0xa8bdd4)
+      else mat.uniforms.uColor.value.setHex(0xd4e2f0)
     }
   }
 
@@ -295,7 +408,8 @@ export class PrecipitationOverlay {
     this.ctx.beginPath()
     let any = false
 
-    const camLocal = this._v.copy(camera.position).applyMatrix4(car.matrixWorld.clone().invert())
+    this._invCar.copy(car.matrixWorld).invert()
+    const camLocal = this._v.copy(camera.position).applyMatrix4(this._invCar)
     const camZ = camLocal.z
 
     const addQuad = (
@@ -332,14 +446,12 @@ export class PrecipitationOverlay {
       : front + 0.05
 
     if (camMode === 'cab') {
-      // Front cab windshields (matched to nose.ts L2 bounds, clipped above dashboard lip)
       const w = half * 0.90
       const zFront = -train.length / 2 + 0.19
       const yBot = b + 1.05
       const yTop = train.height - 0.44
       addQuad(-w, yBot, zFront, w, yBot, zFront, w, yTop, zFront + 0.06, -w, yTop, zFront + 0.06, true, 1)
 
-      // Cab side windows (left & right crewSide, using inner wall plane & gasket inset)
       const size = Math.min(0.704, (cabBack - front) * 0.55)
       const dc = cabBack - size / 2 - 0.09
       const wwFront = Math.max(0.07, dc - size / 2 - front - 0.08) - 0.0715
@@ -370,7 +482,6 @@ export class PrecipitationOverlay {
         }
       }
     } else {
-      // Saloon side windows & door windows (matched to shell.ts exact glass X-plane & cutout)
       for (const side of [-1, 1]) {
         const sideId = side < 0 ? 100 : 200
         const xSaloon = side * (half - 0.014)
@@ -390,7 +501,6 @@ export class PrecipitationOverlay {
             addQuad(xSaloon, wy - hh, mid - hw, xSaloon, wy - hh, mid + hw, xSaloon, wy + hh, mid + hw, xSaloon, wy + hh, mid - hw, false, sideId + j)
           }
         }
-        // Door windows (shifted by door slide and clipped to doorway opening so open doors don't draw on walls)
         const doorOpen = side < 0 ? train.leftDoor : train.rightDoor
         const slide = doorOpen * (D / 2 - 0.008)
         const doorW = Math.min(0.565, D / 2 - 0.008 - 0.142) - 0.0715
@@ -433,37 +543,81 @@ export class PrecipitationOverlay {
     return true
   }
 
-  private drawWindowRain(dt: number, speed: number, inTunnel: boolean, lamps: number, isStorm: boolean, _isCab: boolean) {
+  private inWiperArc(u: number, v: number, wiperAngle: number): boolean {
+    // Check driver & co-driver wiper arcs anchored at bottom of front glass
+    const dxL = u - 0.28
+    const dyL = v
+    const rL = Math.hypot(dxL, dyL)
+    if (rL > 0.08 && rL < 0.72) {
+      const ang = Math.atan2(dxL, dyL)
+      if (ang > -0.78 && ang < 0.52 && Math.abs(ang - wiperAngle) < 0.55) return true
+    }
+    const dxR = u - 0.72
+    const rR = Math.hypot(dxR, dyL)
+    if (rR > 0.08 && rR < 0.72) {
+      const ang = Math.atan2(dxR, dyL)
+      if (ang > -0.78 && ang < 0.52 && Math.abs(ang - wiperAngle) < 0.55) return true
+    }
+    return false
+  }
+
+  private drawWiperBlades(pane: GlassPane, wiperAngle: number) {
+    const {ctx, dpr} = this
+    const pBase = {sx: 0, sy: 0, scale: 1}
+    const pTip = {sx: 0, sy: 0, scale: 1}
+    for (const anchorU of [0.28, 0.72]) {
+      const len = 0.72
+      const tipU = anchorU + Math.sin(wiperAngle) * len * 0.56
+      const tipV = Math.cos(wiperAngle) * len
+      if (!this.projectPaneUV(pane, anchorU, -0.02, pBase)) continue
+      if (!this.projectPaneUV(pane, tipU, tipV, pTip)) continue
+
+      ctx.save()
+      ctx.lineCap = 'round'
+      // Subtle wiped rubber blade shadow + metallic arm
+      ctx.strokeStyle = 'rgba(12, 16, 20, 0.85)'
+      ctx.lineWidth = Math.max(3, 5.5 * dpr * pBase.scale)
+      ctx.beginPath()
+      ctx.moveTo(pBase.sx, pBase.sy)
+      ctx.lineTo(pTip.sx, pTip.sy)
+      ctx.stroke()
+
+      ctx.strokeStyle = 'rgba(52, 58, 66, 0.75)'
+      ctx.lineWidth = Math.max(1.2, 2.2 * dpr * pBase.scale)
+      ctx.beginPath()
+      ctx.moveTo(pBase.sx, pBase.sy)
+      ctx.lineTo(pTip.sx, pTip.sy)
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
+
+  private drawWindowRain(dt: number, speed: number, inTunnel: boolean, lamps: number, isStorm: boolean, isCab: boolean) {
     const {ctx, width, height, dpr, time} = this
-    const filmAlpha = isStorm ? (lamps > 0.4 ? 0.065 : 0.085) : (lamps > 0.4 ? 0.045 : 0.06)
+    const filmAlpha = isStorm ? (lamps > 0.4 ? 0.055 : 0.075) : (lamps > 0.4 ? 0.038 : 0.05)
     ctx.fillStyle = lamps > 0.4 ? `rgba(120, 138, 160, ${filmAlpha})` : `rgba(202, 210, 208, ${filmAlpha})`
     ctx.fillRect(0, 0, width, height)
+
+    const wiperSpeed = isStorm ? 4.4 : 2.5
+    if (isCab && !inTunnel) {
+      this.wiperPhase += dt * wiperSpeed
+    }
+    const wiperAngle = -0.15 + Math.sin(this.wiperPhase) * 0.62
 
     const speedRatio = Math.min(2.6, speed / 14) * (isStorm ? 1.45 : 1.0)
     const vib = Math.min(2.0, (isStorm ? 0.55 : 0.28) + speed / 16)
     const windU = (speed < 0.8 ? 0 : speedRatio * 0.55) * (isStorm ? 1.25 : 1.0)
     const gravV = -(0.18 + (isStorm ? 0.09 : 0))
 
-    // Advance glass-space moving drops once per frame
     if (!inTunnel) {
       for (let i = 0; i < this.movingDrops.length; i++) {
         const m = this.movingDrops[i]
         m.u += windU * m.speedMul * dt
         m.v += (gravV * (0.7 + 0.45 * m.speedMul) + Math.sin(time * 7 + m.wobble) * 0.015) * dt
-        if (m.u > 1.08) {
-          m.u = -0.05
-          m.v = Math.random()
-        } else if (m.u < -0.08) {
-          m.u = 1.05
-          m.v = Math.random()
-        }
-        if (m.v < -0.08) {
-          m.v = 1.04
-          m.u = Math.random()
-        } else if (m.v > 1.08) {
-          m.v = -0.04
-          m.u = Math.random()
-        }
+        if (m.u > 1.08) { m.u = -0.05; m.v = Math.random() }
+        else if (m.u < -0.08) { m.u = 1.05; m.v = Math.random() }
+        if (m.v < -0.08) { m.v = 1.04; m.u = Math.random() }
+        else if (m.v > 1.08) { m.v = -0.04; m.u = Math.random() }
       }
     }
 
@@ -482,6 +636,7 @@ export class PrecipitationOverlay {
         const d = this.microDrops[i]
         const u = (d.u + seedU) % 1
         const v = (d.v + seedV) % 1
+        if (isCab && pane.isFront && !inTunnel && this.inWiperArc(u, v, wiperAngle)) continue
         if (!this.projectPaneUV(pane, u, v, pt)) continue
         const x = pt.sx + Math.sin(time * 22 + d.phase) * 0.45 * vib * dpr
         const y = pt.sy + Math.cos(time * 25 + d.phase) * 0.4 * vib * dpr
@@ -503,9 +658,9 @@ export class PrecipitationOverlay {
         const m = this.movingDrops[i]
         const u = (m.u + seedU) % 1
         const v = (m.v + seedV) % 1
+        if (isCab && pane.isFront && !inTunnel && this.inWiperArc(u, v, wiperAngle)) continue
         if (!this.projectPaneUV(pane, u, v, pt)) continue
 
-        // True 3D glass-plane streak direction: radial updraft on windshield, aft+gravity on side windows
         let du: number
         let dv: number
         if (pane.isFront) {
@@ -579,6 +734,10 @@ export class PrecipitationOverlay {
 
         ctx.restore()
       }
+
+      if (isCab && pane.isFront && !inTunnel) {
+        this.drawWiperBlades(pane, wiperAngle)
+      }
     }
 
     for (let i = this.trailDrops.length - 1; i >= 0; i--) {
@@ -590,6 +749,10 @@ export class PrecipitationOverlay {
       }
       const pane = paneMap.get(td.paneId)
       if (!pane || !this.projectPaneUV(pane, td.u, td.v, pt)) continue
+      if (isCab && pane.isFront && !inTunnel && this.inWiperArc(td.u, td.v, wiperAngle)) {
+        this.trailDrops.splice(i, 1)
+        continue
+      }
       const r = td.r * pt.scale
       ctx.beginPath()
       ctx.arc(pt.sx, pt.sy, r, 0, Math.PI * 2)
@@ -599,36 +762,6 @@ export class PrecipitationOverlay {
       ctx.arc(pt.sx - r * 0.25, pt.sy + r * 0.25, r * 0.48, 0, Math.PI * 2)
       ctx.fillStyle = `rgba(248, 252, 250, ${0.7 * td.life})`
       ctx.fill()
-    }
-  }
-
-  private drawExteriorRain(dt: number, speed: number, inTunnel: boolean, lamps: number, isStorm: boolean) {
-    if (inTunnel) return
-    const {ctx, width, height, dpr} = this
-    const stepScale = dt * 60
-    const slant = (isStorm ? -0.36 : -0.22) - Math.min(0.45, speed / 55)
-    const cosA = Math.cos(slant)
-    const sinA = Math.sin(slant)
-    ctx.lineCap = 'round'
-
-    const count = isStorm ? this.extRain.length : Math.floor(this.extRain.length * 0.78)
-    for (let i = 0; i < count; i++) {
-      const r = this.extRain[i]
-      const v = (r.speed * (isStorm ? 1.45 : 1.0) + speed * 0.38 * r.depth * dpr) * stepScale
-      r.x += sinA * v
-      r.y += cosA * v
-      if (r.y > height + 40 * dpr || r.x < -50 * dpr || r.x > width + 50 * dpr) {
-        r.x = Math.random() * (width + 180 * dpr) - 50 * dpr
-        r.y = -30 * dpr - Math.random() * 60 * dpr
-      }
-      const alpha = Math.min(0.75, r.alpha * (isStorm ? 1.35 : 1.0))
-      ctx.strokeStyle =
-        lamps > 0.4 ? `rgba(210, 224, 242, ${alpha * 0.88})` : `rgba(232, 238, 244, ${alpha})`
-      ctx.lineWidth = (isStorm ? 1.2 + r.depth * 1.2 : 0.9 + r.depth * 1.0) * dpr
-      ctx.beginPath()
-      ctx.moveTo(r.x, r.y)
-      ctx.lineTo(r.x - sinA * r.len * (isStorm ? 1.35 : 1.0), r.y - cosA * r.len * (isStorm ? 1.35 : 1.0))
-      ctx.stroke()
     }
   }
 
@@ -669,90 +802,6 @@ export class PrecipitationOverlay {
     }
   }
 
-  private drawSnow(dt: number, speed: number, interior: boolean, inTunnel: boolean, lamps: number, isCab: boolean) {
-    if (inTunnel) return
-    const {ctx, width, height, dpr, time} = this
-    const stepScale = dt * 60
-    const dirSign = interior && Math.abs(this.lastWindSign) > 0.15 ? Math.sign(this.lastWindSign) : -1
-    const radialFront = isCab && Math.abs(this.lastWindSign) < 0.55
-    const cx = width * 0.5
-    const cy = height * 0.46
-
-    if (interior) {
-      ctx.fillStyle = lamps > 0.4 ? 'rgba(180, 200, 225, 0.05)' : 'rgba(230, 238, 246, 0.06)'
-      ctx.fillRect(0, 0, width, height)
-    }
-
-    ctx.lineCap = 'round'
-    for (let i = 0; i < this.snowFlakes.length; i++) {
-      const f = this.snowFlakes[i]
-      if (radialFront) {
-        const dx = f.x - cx
-        const dy = f.y - cy
-        const dist = Math.hypot(dx, dy) || 1
-        const radSpeed = (0.6 + speed * 0.42) * f.depth * (0.25 + dist / (width * 0.55)) * stepScale * dpr
-        f.x += (dx / dist) * radSpeed + Math.sin(time * 1.8 + f.phase) * 0.35 * dpr
-        f.y += (dy / dist) * radSpeed + f.vy * 0.45 * stepScale
-
-        if (f.x < -30 * dpr || f.x > width + 30 * dpr || f.y < -30 * dpr || f.y > height + 30 * dpr) {
-          const ang = Math.random() * Math.PI * 2
-          const r0 = 20 + Math.random() * width * 0.25
-          f.x = cx + Math.cos(ang) * r0
-          f.y = cy + Math.sin(ang) * r0 * 0.65
-        }
-
-        const len = Math.min(26 * dpr, (2 + speed * 0.45) * f.depth * (dist / (width * 0.5)) * dpr)
-        const tx = f.x - (dx / dist) * len
-        const ty = f.y - (dy / dist) * len
-        const grad = ctx.createLinearGradient(f.x, f.y, tx, ty)
-        grad.addColorStop(0, `rgba(248, 251, 255, ${f.alpha * 0.85})`)
-        grad.addColorStop(1, 'rgba(248, 251, 255, 0)')
-        ctx.strokeStyle = grad
-        ctx.lineWidth = f.r * 0.95
-        ctx.beginPath()
-        ctx.moveTo(f.x, f.y)
-        ctx.lineTo(tx, ty)
-        ctx.stroke()
-      } else {
-        const windX = interior ? dirSign * (3.2 + speed * 0.55) * dpr : -(0.75 + speed * 0.1) * dpr
-        const swayX = Math.sin(time * 1.6 + f.phase) * f.sway * f.depth
-        f.x += (windX * f.depth + swayX) * stepScale
-        f.y += f.vy * (interior ? 1.25 : 1.0) * stepScale
-
-        if (f.y > height + 25 * dpr) {
-          f.y = -15 * dpr
-          f.x = Math.random() * (width + 120 * dpr)
-        } else if (f.x < -60 * dpr) {
-          f.x = width + 30 * dpr
-          f.y = Math.random() * height
-        } else if (f.x > width + 60 * dpr) {
-          f.x = -30 * dpr
-          f.y = Math.random() * height
-        }
-
-        if (interior && speed > 3) {
-          const streak = Math.min(34 * dpr, (6 + speed * 0.85) * f.depth * dpr)
-          const tx = f.x - dirSign * streak
-          const ty = f.y - streak * 0.22
-          const grad = ctx.createLinearGradient(f.x, f.y, tx, ty)
-          grad.addColorStop(0, `rgba(248, 251, 255, ${f.alpha * 0.85})`)
-          grad.addColorStop(1, 'rgba(248, 251, 255, 0)')
-          ctx.strokeStyle = grad
-          ctx.lineWidth = f.r * 1.05
-          ctx.beginPath()
-          ctx.moveTo(f.x, f.y)
-          ctx.lineTo(tx, ty)
-          ctx.stroke()
-        } else {
-          ctx.beginPath()
-          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2)
-          ctx.fillStyle = `rgba(248, 251, 255, ${f.alpha})`
-          ctx.fill()
-        }
-      }
-    }
-  }
-
   update(frame: PrecipFrame) {
     if (
       this.mode !== 'rain' &&
@@ -761,10 +810,14 @@ export class PrecipitationOverlay {
       this.mode !== 'thunder' &&
       this.mode !== 'snow'
     ) {
+      this.snowField.visible = false
+      this.rainField.visible = false
       return
     }
     const dt = Math.min(frame.dt || 1 / 60, 0.05)
     this.time += dt
+    this.update3DField(frame)
+
     const {ctx, width, height, dpr} = this
     ctx.clearRect(0, 0, width, height)
 
@@ -788,11 +841,9 @@ export class PrecipitationOverlay {
 
     if (this.mode === 'rain') {
       if (interior) this.drawWindowRain(dt, speed, inTunnel, lamps, false, isCab)
-      else this.drawExteriorRain(dt, speed, inTunnel, lamps, false)
     } else if (this.mode === 'storm' || this.mode === 'thunder') {
       const isThunder = this.mode === 'thunder'
       if (interior) this.drawWindowRain(dt, speed, inTunnel, lamps, true, isCab)
-      else this.drawExteriorRain(dt, speed, inTunnel, lamps, true)
       this.drawWind(dt, speed * (isThunder ? 1.4 : 1.25), interior, inTunnel, lamps)
 
       if (!inTunnel) {
@@ -858,14 +909,18 @@ export class PrecipitationOverlay {
       }
     } else if (this.mode === 'wind') {
       this.drawWind(dt, speed, interior, inTunnel, lamps)
-    } else if (this.mode === 'snow') {
-      this.drawSnow(dt, speed, interior, inTunnel, lamps, isCab)
     }
     ctx.restore()
   }
 
   dispose() {
     window.removeEventListener('resize', this.onResize)
+    this.snowField.removeFromParent()
+    this.snowField.geometry.dispose()
+    ;(this.snowField.material as T.Material).dispose()
+    this.rainField.removeFromParent()
+    this.rainField.geometry.dispose()
+    ;(this.rainField.material as T.Material).dispose()
     this.canvas.remove()
   }
 }

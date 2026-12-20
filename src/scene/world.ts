@@ -118,6 +118,7 @@ export class RailWorld {
     this.rivers=new Rivers(this.course,this.kit,this.scene)
     this.atmosphere=new SkyAtmosphere(this.scene)
     this.precipitation=new PrecipitationOverlay()
+    this.precipitation.attachScene(this.scene)
     this.precipitation.setMode(prefs.weather)
     this.scene.fog=this.fog
     this.direct.castShadow=true
@@ -534,8 +535,8 @@ export class RailWorld {
       }
       if(!s.pending)s.update(s.st.index===this.sim.current.index?this.sim.doors:0,s.st.d-this.sim.position)
     }
-    this.city.update(d,this.day)
-    this.rivers.update(d,this.sim.elapsed,this.day)
+    this.city.update(d,this.day,prefs.weather==='snow')
+    this.rivers.update(d,this.sim.elapsed,this.day,this.curEnv,this.atmosphere.sunDirection,this.fog.color,this.fog.density,this.precipitation.lightning)
   }
   private locate(){
     const sim=this.sim,c=this.course,d=sim.position,t=this.train

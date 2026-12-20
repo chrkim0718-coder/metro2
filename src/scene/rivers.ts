@@ -4,6 +4,7 @@ import {Batch,PI} from './geometry.ts'
 import {gapAt} from './way.ts'
 import {Riverside,arakawa,riverData} from './riverside.ts'
 import type {LightMode,Surfaces} from './materials.ts'
+import type {EnvParams} from './timeofday.ts'
 
 import {spans} from './bridges.ts'
 
@@ -131,7 +132,17 @@ void main(){
 const waterPixel=`
 varying vec3 vPos;
 uniform float phase;
-uniform vec3 tint;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uZenith;
+uniform vec3 uHorizonSun;
+uniform vec3 uHorizonAway;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform float uGlow;
+uniform float uLamps;
+uniform float uLightning;
+
 float randomWave(vec2 p){
   vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
   q+=dot(q,q.yzx+33.33);
@@ -144,30 +155,71 @@ float wavesAt(vec2 p){
   return mix(mix(randomWave(i),randomWave(i+vec2(1,0)),f.x),
     mix(randomWave(i+vec2(0,1)),randomWave(i+vec2(1,1)),f.x),f.y);
 }
+float waveHeight(vec2 p, float footprint){
+  float swell=wavesAt(p*vec2(.048,.28)+vec2(-phase*.11,phase*.36));
+  float a=wavesAt(p*vec2(.26,1.95)+vec2(phase*.32,-phase*.74));
+  float b=wavesAt(p*vec2(1.05,5.4)+vec2(-phase*.28,phase*1.38));
+  float h=(swell-.5)*.42*(1.-smoothstep(2.5,16.,footprint));
+  h+=(a-.5)*.46*(1.-smoothstep(.35,2.4,footprint));
+  h+=(b-.5)*.22*(1.-smoothstep(.08,.55,footprint));
+  return h;
+}
 void main(){
-  vec3 eye=normalize(cameraPosition-vPos);
-  float r=length(cameraPosition-vPos);
-  vec2 xz=vPos.xz;
-  vec2 p=mat2(.73,-.68,.68,.73)*xz;
-  float a=wavesAt(p*vec2(.28,2.26)+vec2(phase*.37,-phase*.82));
-  float b=wavesAt(p*vec2(1.2,6.2)+vec2(-phase*.31,phase*1.5));
+  vec3 toEye=cameraPosition-vPos;
+  float r=length(toEye);
+  vec3 eye=toEye/max(r,1e-4);
+  vec2 p=mat2(.73,-.68,.68,.73)*vPos.xz;
   float footprint=length(fwidth(p));
-  float swell=wavesAt(p*vec2(.058,.36)+vec2(-phase*.13,phase*.44));
-  float noise=(a-.5)*.53*(1.-smoothstep(.3,2.,footprint))+(b-.5)*.28*(1.-smoothstep(.06,.47,footprint));
-  noise+=(swell-.5)*.37*(1.-smoothstep(2.,13.,footprint));
-  float dist=1.-smoothstep(60.,450.,r);
-  float f=pow(1.-clamp(eye.y+noise*.41*dist,0.,1.),3.6);
-  vec3 base=vec3(.075,.115,.140)+vec3(noise*.055);
-  vec3 sky=mix(vec3(.28,.36,.44),vec3(.56,.63,.70),.5+.5*eye.x);
-  vec3 light=mix(base,sky,f)*(.90+noise*.32*dist);
-  // 실제 한강 수면의 햇빛 은빛 반짝임
-  float glint=pow(max(0.,noise+.64),11.)*dist;
-  light+=glint*vec3(.45,.50,.56);
-  float shimmer=pow(max(0.,a*b*1.6),3.0)*(0.35+0.65*f)*dist;
-  light+=shimmer*vec3(.14,.18,.24);
-  light*=.96+.28*noise;
-  light=mix(light,vec3(.24,.30,.36),smoothstep(900.,3800.,r)*.32);
-  gl_FragColor=vec4(light*tint,1.);
+  float eps=0.35;
+  float h0=waveHeight(p,footprint);
+  float hx=waveHeight(p+vec2(eps,0.0),footprint);
+  float hz=waveHeight(p+vec2(0.0,eps),footprint);
+  float distFade=1.-smoothstep(90.,900.,r);
+  vec3 nLocal=normalize(vec3((h0-hx)*2.2*distFade,1.0,(h0-hz)*2.2*distFade));
+  vec3 N=normalize(vec3(nLocal.x*.73+nLocal.z*.68,nLocal.y,-nLocal.x*.68+nLocal.z*.73));
+
+  // Schlick Fresnel reflection of live sky dome colors
+  float ndv=max(dot(N,eye),0.0);
+  float fresnel=0.03+0.97*pow(1.0-ndv,4.6);
+  vec3 refl=reflect(-eye,N);
+  refl.y=max(refl.y,0.0);
+  vec2 sunFlat=normalize(uSunDir.xz+vec2(1e-5,0.0));
+  vec2 reflFlat=normalize(refl.xz+vec2(1e-5,0.0));
+  float toward=pow(max(dot(reflFlat,sunFlat)*0.5+0.5,0.0),3.0);
+  vec3 horizon=mix(uHorizonAway,uHorizonSun,toward);
+  vec3 skyRefl=mix(horizon,uZenith,smoothstep(0.0,0.48,refl.y));
+
+  // Deep Han River water body tinted slightly by ambient sky
+  vec3 deep=mix(vec3(.028,.055,.075),uZenith*.36,0.28);
+  deep+=vec3(0.015,0.025,0.03)*h0*distFade;
+  vec3 col=mix(deep,skyRefl,clamp(fresnel*1.08,0.08,0.96));
+
+  // Anisotropic sun/moon glitter path across the river
+  vec3 halfVec=normalize(eye+uSunDir);
+  float ndh=max(dot(N,halfVec),0.0);
+  float sunVis=smoothstep(-0.08,0.12,uSunDir.y);
+  float specTight=pow(ndh,190.0)*3.2*sunVis;
+  float specBroad=pow(ndh,18.0)*0.22*uGlow*sunVis;
+  col+=uSunColor*(specTight+specBroad)*(0.45+0.55*distFade);
+
+  // Nighttime city-light reflections twinkling across ripples
+  if(uLamps>0.05){
+    float cityWave=wavesAt(p*vec2(0.09,0.52)+vec2(phase*0.18,-phase*0.42));
+    float streak=pow(max(0.0,sin(vPos.x*0.042+h0*6.0)*0.5+0.5),16.0);
+    float twinkle=pow(max(0.0,cityWave),3.0)*streak*uLamps*(0.2+0.8*fresnel);
+    vec3 lampTint=mix(vec3(1.0,0.72,0.38),vec3(0.62,0.84,1.0),step(0.55,fract(vPos.x*0.013)));
+    col+=lampTint*twinkle*0.65*(1.0-smoothstep(180.0,2200.0,r));
+  }
+
+  // Lightning flash reflection
+  if(uLightning>0.005){
+    col+=vec3(0.75,0.85,1.0)*uLightning*(0.3+0.7*fresnel);
+  }
+
+  // Seamless exponential fog matching scene.fog
+  float fogF=1.0-exp(-uFogDensity*uFogDensity*r*r);
+  col=mix(col,uFogColor,clamp(fogF,0.0,1.0));
+  gl_FragColor=vec4(col,1.0);
 }`
 export class Rivers{
   private material:T.ShaderMaterial
@@ -184,7 +236,17 @@ export class Rivers{
   constructor(c:Course,kit:Surfaces,scene:T.Scene){
     this.c=c;this.kit=kit;this.scene=scene;this.events=spans(c)
     this.material=new T.ShaderMaterial({vertexShader:waterVertex,fragmentShader:waterPixel,uniforms:{
-      phase:{value:0},tint:{value:new T.Color(0xffffff)}
+      phase:{value:0},
+      uSunDir:{value:new T.Vector3(0.6,0.35,0.7)},
+      uSunColor:{value:new T.Color(0xfff0d4)},
+      uZenith:{value:new T.Color(0x2b64b8)},
+      uHorizonSun:{value:new T.Color(0xd4e6f7)},
+      uHorizonAway:{value:new T.Color(0xc4dbf0)},
+      uFogColor:{value:new T.Color(0xbed3e8)},
+      uFogDensity:{value:0.00018},
+      uGlow:{value:0.4},
+      uLamps:{value:0.0},
+      uLightning:{value:0.0},
     }})
     for(const [a,z] of c.track.water??[]){
       if(arakawa(c,(a+z)/2))continue
@@ -230,10 +292,22 @@ export class Rivers{
     this.mapped=new Riverside(this.c,this.kit,this.material,data,atlas)
     this.scene.add(this.mapped.root)
   }
-  update(d:number,time:number,mode:LightMode){
+  update(d:number,time:number,mode:LightMode,env?:EnvParams,sunDir?:T.Vector3,fogColor?:T.Color,fogDensity?:number,lightning=0){
     this.mapped?.update(this.c.frame(d).x,mode==='day'?.9:mode==='dusk'?.36:.029)
-    this.material.uniforms.phase.value=time%2056
-    this.material.uniforms.tint.value.set(mode==='day'?0xd8ecff:mode==='dusk'?0xd4a488:0x5b7da3)
+    const u=this.material.uniforms
+    u.phase.value=time%2056
+    if(env){
+      u.uSunColor.value.copy(env.sunColor)
+      u.uZenith.value.copy(env.skyZenith)
+      u.uHorizonSun.value.copy(env.skyHorizonSun)
+      u.uHorizonAway.value.copy(env.skyHorizonAway)
+      u.uGlow.value=env.glow
+      u.uLamps.value=env.lamps
+    }
+    if(sunDir)u.uSunDir.value.copy(sunDir)
+    if(fogColor)u.uFogColor.value.copy(fogColor)
+    if(fogDensity!==undefined)u.uFogDensity.value=fogDensity
+    u.uLightning.value=lightning
     const deepUnderground=this.c.tunnel(d)&&this.c.tunnel(d+25)&&this.c.tunnel(d-25)
     for(let i=0;i<this.meshes.length;i++){
       const [a,b]=this.sections[i]

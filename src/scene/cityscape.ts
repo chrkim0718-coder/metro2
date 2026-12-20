@@ -27,9 +27,7 @@ let cachedSky:Promise<[...Block,number][]>|undefined
 async function parseSky(){
   return JSON.parse(new TextDecoder().decode(await unzip('/data/seoul-sky.bin')))
 }
-// Pane limits in pixels within each 627 px source module. The window
-// openings, balcony parapets and office spandrels are different on every
-// sheet. Keep four-by-four alternatives for occupancy and curtain colour.
+// Pane limits in pixels within each 627 px source module.
 const panes=[
   {x:[[58,112],[118,170],[316,369],[374,438],[445,500]],y:[[90,131],[269,313],[450,497]]},
   {x:[[67,124],[130,183],[358,385],[393,425],[431,481],[488,524]],y:[[81,129],[266,311],[450,497]]},
@@ -78,7 +76,6 @@ export function facade(kit:Surfaces,n:number,mode:LightMode){
   const lit=day?undefined:kit.keep(windowLight(n))
   const mat=new T.MeshStandardMaterial({map:tex,roughness:n===3?.21:.74,metalness:n===3?.42:.06})
   if(lit){mat.emissiveMap=lit;mat.emissive.set(0xfff8ec);mat.emissiveIntensity=night?1.26:.47}
-  // The four regions differ only by uniforms. Share the GL program.
   mat.customProgramCacheKey=()=> 'city-uv3'
   mat.onBeforeCompile=shader=>{
     shader.uniforms.region={value:new T.Vector2((n%2)*.5,n<2?.5:0)}
@@ -114,6 +111,7 @@ export class Skyline{
   private kit:Surfaces
   private c:Course
   private floor?:T.Mesh
+  private snowUniform={value:0}
   private envelope!:Clearance
   private landmarks?:Batch
   private landmarkMode=''
@@ -136,37 +134,30 @@ export class Skyline{
     if(!this.floor){
       const urbanTex=canvasMap(1024,1024,(p,w,h)=>{
         const r=random(90210)
-        // Base weathered urban concrete/asphalt tone
         p.fillStyle='#686d6b';p.fillRect(0,0,w,h)
-        // City block lots with varied concrete/paving shades
         const cell=128
         for(let gy=0;gy<h;gy+=cell){
           for(let gx=0;gx<w;gx+=cell){
             const tones=['#737773','#6a6e6c','#7c7e79','#636869','#6f746f']
             p.fillStyle=tones[Math.floor(r()*tones.length)]
             p.fillRect(gx+10,gy+10,cell-20,cell-20)
-            // Subtle sidewalk rim around each block
             p.strokeStyle='#888c88'
             p.lineWidth=3
             p.strokeRect(gx+11,gy+11,cell-22,cell-22)
-            // Occasional small urban pocket park / green courtyard
             if(r()<0.18){
               p.fillStyle='#566953'
               p.fillRect(gx+22,gy+22,cell-44,cell-44)
             }else if(r()<0.45){
-              // Inner courtyard / parking lot subdivision
               p.fillStyle='#5c6164'
               p.fillRect(gx+20,gy+20,(cell-40)*0.55,(cell-40)*0.48)
             }
           }
         }
-        // Secondary neighborhood streets (asphalt)
         p.fillStyle='#43484e'
         for(let g=0;g<w;g+=cell){
           p.fillRect(g-9,0,18,h)
           p.fillRect(0,g-9,w,18)
         }
-        // Subtle dashed lane lines on local streets
         p.strokeStyle='rgba(215,218,212,0.35)'
         p.lineWidth=1.5
         p.setLineDash([8,10])
@@ -175,7 +166,6 @@ export class Skyline{
           p.beginPath();p.moveTo(0,g);p.lineTo(w,g);p.stroke()
         }
         p.setLineDash([])
-        // Fine asphalt/concrete surface grain so ground never looks flat
         for(let k=0;k<22000;k++){
           const x=r()*w,y=r()*h,s=1+r()*2.5
           p.fillStyle=r()>0.5?'rgba(255,255,255,0.045)':'rgba(0,0,0,0.055)'
@@ -186,8 +176,6 @@ export class Skyline{
       urbanTex.anisotropy=8
       this.kit.keep(urbanTex)
       const floorMat=new T.MeshStandardMaterial({map:urbanTex,color:0xdce0dd,roughness:.94,metalness:.02})
-      // 한강 수면 구간 + 터널 진출입 램프(절토부)를 셰이더에서 정확히 오려내어
-      // 지면을 항상 y=1.12m에 고정 (건물 공중부양 및 터널 관통 완전 차단)
       const cutouts:{cx:number;cz:number;dx:number;dz:number;halfLen:number;halfW:number}[]=[]
       for(const [a,b] of this.c.track.water??[]){
         const mid=(a+b)*.5,f=this.c.frame(mid)
@@ -196,7 +184,6 @@ export class Skyline{
       for(let idx=1;idx<this.c.track.zones.length;idx++){
         if(this.c.track.zones[idx][1]===this.c.track.zones[idx-1][1])continue
         const pd=this.c.track.zones[idx][0]
-        // 포털 주변 ±220m를 55m 단위 슬롯으로 오려내어 곡선 램프도 완벽 추적
         for(let off=-190;off<=190;off+=55){
           const f=this.c.frame(pd+off)
           cutouts.push({cx:f.x,cz:f.z,dx:f.dx,dz:f.dz,halfLen:34,halfW:9.5})
@@ -205,13 +192,13 @@ export class Skyline{
       const cutConds=cutouts.map(r=>
         `if(abs((xz.x-(${r.cx.toFixed(2)}))*(${r.dx.toFixed(5)})+(xz.y-(${r.cz.toFixed(2)}))*(${r.dz.toFixed(5)}))<${r.halfLen.toFixed(2)}&&abs((xz.x-(${r.cx.toFixed(2)}))*(${(-r.dz).toFixed(5)})+(xz.y-(${r.cz.toFixed(2)}))*(${r.dx.toFixed(5)}))<${r.halfW.toFixed(2)})discard;`
       ).join('\n')
-      // 월드 좌표 UV 매핑 + 다중 스케일 노이즈로 자연스러운 도시 지면 유지 (열차 이동 시 미끄러짐 방지)
       floorMat.onBeforeCompile=shader=>{
+        shader.uniforms.uSnowCover=this.snowUniform
         shader.vertexShader='varying vec3 vTerrainPos;\n'+shader.vertexShader.replace('#include <worldpos_vertex>',`
           #include <worldpos_vertex>
           vTerrainPos=(modelMatrix*vec4(transformed,1.0)).xyz;
         `)
-        shader.fragmentShader='varying vec3 vTerrainPos;\n'+`
+        shader.fragmentShader='uniform float uSnowCover;\nvarying vec3 vTerrainPos;\n'+`
           float tHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
           float tNoise(vec2 p){
             vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -228,11 +215,19 @@ export class Skyline{
           vec2 xz=vTerrainPos.xz;
           float n256=tNoise(xz/256.0);
           float n48=tNoise(xz/48.0);
+          float n8=tNoise(xz/8.0);
           float turnedA=tNoise(vec2(xz.x+xz.y*2.0,xz.x*2.0-xz.y)/512.0);
           float tone=1.0+(n256-0.5)*0.24+(n48-0.5)*0.16;
           diffuseColor.rgb*=tone;
           float greenPatch=smoothstep(0.58,0.82,turnedA)*0.22;
           diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(0.86,0.95,0.82),greenPatch);
+          if(uSnowCover>0.01){
+            float snowDrift=smoothstep(0.26,0.76,n48*0.62+n8*0.38);
+            float luma=dot(diffuseColor.rgb,vec3(0.299,0.587,0.114));
+            float roadMask=smoothstep(0.18,0.34,luma);
+            float snowAmt=uSnowCover*(0.44+0.50*snowDrift)*(0.38+0.62*roadMask);
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.84,0.88,0.94),clamp(snowAmt,0.0,0.88));
+          }
         `)
       }
       this.floor=new T.Mesh(new T.PlaneGeometry(4200,4200),floorMat)
@@ -274,7 +269,8 @@ export class Skyline{
     this.scene.add(b.finish().group)
     this.horizon.group.traverse(o=>{o.castShadow=false;o.receiveShadow=false})
   }
-  update(d:number,mode:LightMode){
+  update(d:number,mode:LightMode,snow=false){
+    this.snowUniform.value=snow?1:0
     if(!this.all.size){
       if(!this.loading&&!this.disposed&&this.c.track.zones.some(z=>!z[1])){
         const nearSurface=!this.c.tunnel(d)||!this.c.tunnel(d+900)||!this.c.tunnel(d-900)
@@ -299,11 +295,12 @@ export class Skyline{
     const surfaceVisible=active&&!inDeepTunnel
     if(active){
       this.distanceBlocks(p.x,p.z,mode)
-      if(this.landmarkMode!==mode){
+      const lmKey=mode+(snow?'_snow':'')
+      if(this.landmarkMode!==lmKey){
         this.landmarks?.dispose()
-        this.landmarks=buildSeoulLandmarks(this.c,this.kit,mode)
+        this.landmarks=buildSeoulLandmarks(this.c,this.kit,mode,snow)
         this.scene.add(this.landmarks.group)
-        this.landmarkMode=mode
+        this.landmarkMode=lmKey
       }
     }
     this.corridor?.update(p.x,p.z,mode,surfaceVisible)
@@ -343,7 +340,6 @@ export class Skyline{
           const bottom=Math.max(datum,low),top=h+datum
           const rot=-yaw*.001
           if(top<bottom+.2)continue
-          // 저층 상가/로비 포디움 (중·고층 건물)
           const hasPodium=h>=22&&w>=11&&l>=11&&bottom<=datum+1
           const bodyBottom=hasPodium?bottom+4.2:bottom
           if(hasPodium&&top>bodyBottom+4){
@@ -353,7 +349,6 @@ export class Skyline{
           if(top>bodyBottom+.2){
             b.block(facade(this.kit,type,mode),x,(top+bodyBottom)*.5,y,w,top-bodyBottom,l,paint,rot)
           }
-          // 옥상 파라펫 및 옥탑 기계실/냉각탑 디테일
           b.block('base',x,top+.18,y,w+.35,.36,l+.35,0x7a7f84,rot)
           if(h>=15&&w>6&&l>6){
             const pw=Math.min(5.5,w*.34),pl=Math.min(5.5,l*.42),ph=1.6+(rng()*1.8)

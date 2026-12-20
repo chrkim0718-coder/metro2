@@ -1,3 +1,4 @@
+import * as T from 'three'
 import {Batch} from './geometry.ts'
 import type {Course} from '../course.ts'
 import type {LightMode,Surfaces} from './materials.ts'
@@ -15,11 +16,87 @@ export function toXZ(lat:number, lon:number):[number,number] {
   ]
 }
 
+function hash2(x:number, y:number):number {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123
+  return s - Math.floor(s)
+}
+
+function vnoise(x:number, y:number):number {
+  const ix = Math.floor(x), iy = Math.floor(y)
+  const fx = x - ix, fy = y - iy
+  const ux = fx * fx * (3 - 2 * fx)
+  const uy = fy * fy * (3 - 2 * fy)
+  const a = hash2(ix, iy), b = hash2(ix + 1, iy)
+  const c = hash2(ix, iy + 1), d = hash2(ix + 1, iy + 1)
+  return (a + (b - a) * ux) + (c - a) * uy + (a - b - c + d) * ux * uy
+}
+
+function fbm(x:number, y:number):number {
+  let v = 0, amp = 0.55, freq = 1
+  for (let i = 0; i < 4; i++) {
+    v += amp * vnoise(x * freq, y * freq)
+    freq *= 2.08
+    amp *= 0.48
+  }
+  return v
+}
+
+function buildMountainMesh(
+  cx:number, cz:number, w:number, h:number, l:number, rot:number,
+  baseHex:number, ridgeHex:number, snow:boolean, seed:number,
+):T.Mesh {
+  const segs = 28
+  const geo = new T.PlaneGeometry(w, l, segs, segs)
+  geo.rotateX(-Math.PI / 2)
+  const pos = geo.attributes.position as T.BufferAttribute
+  const colors = new Float32Array(pos.count * 3)
+  const cBase = new T.Color(baseHex)
+  const cRidge = new T.Color(ridgeHex)
+  const cSnow = new T.Color(0xdce6f0)
+  const cTmp = new T.Color()
+
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i), pz = pos.getZ(i)
+    const nx = px / (w * 0.5)
+    const nz = pz / (l * 0.5)
+    const r = Math.hypot(nx, nz)
+    const envelope = Math.max(0, 1 - r * r)
+    const ridgeNoise = fbm(nx * 2.2 + seed, nz * 2.2 - seed * 0.7)
+    const sharp = Math.pow(envelope, 1.35) * (0.45 + 0.9 * ridgeNoise)
+    const y = Math.max(-4, sharp * h - (1 - envelope) * 10)
+    pos.setY(i, y)
+
+    const tElev = Math.max(0, Math.min(1, y / Math.max(1, h)))
+    cTmp.copy(cBase).lerp(cRidge, tElev * 0.85)
+    if (snow) {
+      const snowMask = Math.max(0, Math.min(1, (tElev - 0.18) * 1.45 + (ridgeNoise - 0.45) * 0.55))
+      cTmp.lerp(cSnow, snowMask * 0.78)
+    }
+    colors[i * 3] = cTmp.r
+    colors[i * 3 + 1] = cTmp.g
+    colors[i * 3 + 2] = cTmp.b
+  }
+  geo.setAttribute('color', new T.BufferAttribute(colors, 3))
+  geo.computeVertexNormals()
+  const mat = new T.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: snow ? 0.88 : 0.96,
+    metalness: 0.0,
+    flatShading: false,
+  })
+  const mesh = new T.Mesh(geo, mat)
+  mesh.position.set(cx, 0.5, cz)
+  mesh.rotation.y = rot
+  mesh.castShadow = false
+  mesh.receiveShadow = false
+  return mesh
+}
+
 /**
- * 서울 주요 랜드마크 3D 모델 (단순 박스가 아닌 다단·테이퍼드·스파이어·야간조명 조합).
- * 원거리 LOD로 그림자 비활성화 상태로 렌더링하여 성능 부하를 최소화함.
+ * 서울 주요 랜드마크 3D 모델 (다단·테이퍼드·스파이어·야간조명) 및
+ * fBM 절차적 능선 하이트맵 원경 산맥(북한산·아차산·관악산·남산).
  */
-export function buildSeoulLandmarks(c:Course, kit:Surfaces, mode:LightMode):Batch {
+export function buildSeoulLandmarks(c:Course, kit:Surfaces, mode:LightMode, snow=false):Batch {
   const b = new Batch(c, kit, 'Seoul Landmarks')
   const night = mode === 'night'
   const dusk = mode === 'dusk'
@@ -45,7 +122,6 @@ export function buildSeoulLandmarks(c:Course, kit:Surfaces, mode:LightMode):Batc
         b.block('strip', x, y, z, w + 0.6, 1.4, w + 0.6, 0xffe4a8, 0.3)
       }
     }
-    // 최상부 스파이어 (양갈래 팁)
     for (const s of [-1, 1]) {
       b.block('steel', x + s * 6, 495 + 30, z + s * 2, 7, 60, 12, 0xc8d4e0, 0.3)
     }
@@ -54,21 +130,14 @@ export function buildSeoulLandmarks(c:Course, kit:Surfaces, mode:LightMode):Batc
     }
   }
 
-  // 2. 남산 N서울타워 (남산 정상 산체 + 전망대 + 송신탑)
+  // 2. 남산 N서울타워 (부드러운 남산 능선 + 전망대 + 송신탑)
   {
     const [x, z] = toXZ(37.5512, 126.9882)
-    // 남산 산체(계단형 녹지 언덕)
-    b.block('base', x, 55, z, 420, 110, 380, 0x1b3328, 0.2)
-    b.block('base', x, 125, z, 240, 45, 220, 0x223d30, 0.2)
-    // 팔각정 / 기단부
     b.block('paint', x, 155, z, 48, 16, 48, 0x5c636b, 0)
-    // 타워 샤프트
     b.block('paint', x, 240, z, 11, 160, 11, 0xd8dde3, 0)
-    // 전망대 2단
     b.block('paint', x, 326, z, 36, 14, 36, 0x9aa6b2, 0.4)
     b.block(lit ? 'lamp' : 'paint', x, 336, z, 40, 10, 40, lit ? 0x5eead4 : 0x557a99, 0.4)
     b.block('paint', x, 344, z, 32, 8, 32, 0xcbd4de, 0.4)
-    // 송신 안테나 마스트
     b.block('steel', x, 392, z, 4, 92, 4, 0xd1d5db, 0)
     if (lit) {
       b.block('lamp', x, 439, z, 3.5, 5, 3.5, beacon, 0)
@@ -87,13 +156,12 @@ export function buildSeoulLandmarks(c:Course, kit:Surfaces, mode:LightMode):Batc
     if (lit) b.block('lamp', x, 250, z, 2.5, 4, 2.5, beacon, 0.15)
   }
 
-  // 4. 여의도 파크원 (붉은 철골 외골격 쌍둥이 타워, 333m / 256m) & IFC
+  // 4. 여의도 파크원 & IFC
   {
     const [px, pz] = toXZ(37.5263, 126.9285)
     const redFrame = 0xb83227
     for (const [dx, dz, h] of [[0, 0, 333], [72, 28, 256]]) {
       b.block(glassMat, px + dx, 1.5 + h * 0.5, pz + dz, 44, h, 44, glass, 0.4)
-      // 외골격 붉은 기둥 및 수평 벨트
       for (const sx of [-23, 23]) {
         b.block('paint', px + dx + sx, 1.5 + h * 0.5, pz + dz, 3.2, h + 6, 46, redFrame, 0.4)
       }
@@ -102,14 +170,13 @@ export function buildSeoulLandmarks(c:Course, kit:Surfaces, mode:LightMode):Batc
       }
       if (lit) b.block('lamp', px + dx, h + 4, pz + dz, 2.5, 4, 2.5, beacon, 0.4)
     }
-    // IFC 타워 3동
     const [ix, iz] = toXZ(37.5252, 126.9248)
     for (const [dx, dz, h] of [[0, 0, 285], [-55, -20, 200], [50, -30, 176]]) {
       b.block(glassMat, ix + dx, 1.5 + h * 0.5, iz + dz, 40, h, 40, darkGlass, 0.35)
     }
   }
 
-  // 5. 성수 아크로서울포레스트 & 트리마제 (한강변 초고층)
+  // 5. 성수 아크로서울포레스트 & 트리마제
   {
     const [ax, az] = toXZ(37.5441, 127.0439)
     for (const [dx, dz, h] of [[0, 0, 200], [52, -18, 200], [-45, 22, 152]]) {
@@ -122,7 +189,7 @@ export function buildSeoulLandmarks(c:Course, kit:Surfaces, mode:LightMode):Batc
     }
   }
 
-  // 6. 강변 테크노마트 (강변역 바로 옆 거대 포디움 + 고층 타워)
+  // 6. 강변 테크노마트
   {
     const [gx, gz] = toXZ(37.5357, 127.0958)
     b.block(officeMat, gx, 21, gz, 125, 40, 88, 0xb8bfc7, 0.18)
@@ -132,7 +199,7 @@ export function buildSeoulLandmarks(c:Course, kit:Surfaces, mode:LightMode):Batc
     if (lit) b.block('strip', gx + 15, 188, gz, 54, 3, 50, 0x99e2ff, 0.18)
   }
 
-  // 7. 잠실종합운동장 주경기장 (원형 스타디움)
+  // 7. 잠실종합운동장 주경기장
   {
     const [sx, sz] = toXZ(37.5150, 127.0728)
     const segs = 16
@@ -146,29 +213,32 @@ export function buildSeoulLandmarks(c:Course, kit:Surfaces, mode:LightMode):Batc
     }
   }
 
-  // 8. 서울 외곽 주요 산맥 실루엣 (북한산/북악산, 아차산, 관악산)
-  {
-    const mtnColor = night ? 0x101820 : dusk ? 0x3b424d : 0x4b5c58
-    const peaks: [number, number, number, number, number][] = [
-      // 북한산 / 북악산 능선 (강북 원경)
-      [37.625, 126.978, 3200, 420, 1600],
-      [37.605, 126.955, 2400, 310, 1400],
-      [37.590, 126.975, 1800, 220, 1100],
-      // 아차산 / 용마산 (강변·광진 동측)
-      [37.556, 127.105, 1800, 260, 1100],
-      [37.572, 127.098, 2000, 310, 1200],
-      // 관악산 / 우면산 (강남·사당 남측)
-      [37.452, 126.962, 3400, 460, 1600],
-      [37.470, 127.005, 2200, 240, 1100],
-    ]
-    for (const [lat, lon, w, h, l] of peaks) {
-      const [mx, mz] = toXZ(lat, lon)
-      b.block('base', mx, h * 0.45, mz, w, h, l, mtnColor, 0.25)
-      b.block('base', mx + w * 0.15, h * 0.65, mz - l * 0.1, w * 0.55, h * 0.5, l * 0.55, mtnColor, -0.3)
-    }
-  }
-
   b.finish()
+
+  // 8. 절차적 fBM 능선 산맥 메쉬 (기존 박스 조합 대체)
+  const baseHex = night ? 0x101a22 : dusk ? 0x2f3b3c : 0x3b4e43
+  const ridgeHex = night ? 0x1c2733 : dusk ? 0x525660 : 0x66736e
+  const ridges: [number, number, number, number, number, number, number][] = [
+    // 남산
+    [37.5512, 126.9882, 1150, 190, 920, 0.25, 1.4],
+    // 북한산 / 북악산 / 인왕산 능선
+    [37.625, 126.978, 4200, 490, 2400, 0.2, 3.1],
+    [37.605, 126.955, 3100, 360, 1900, -0.15, 5.7],
+    [37.590, 126.975, 2400, 270, 1600, 0.4, 7.2],
+    // 아차산 / 용마산 (강변·광진 동측)
+    [37.556, 127.105, 2400, 300, 1600, 0.3, 9.4],
+    [37.572, 127.098, 2800, 355, 1750, -0.22, 11.8],
+    // 관악산 / 우면산 (강남·사당 남측)
+    [37.452, 126.962, 4600, 520, 2500, 0.18, 14.3],
+    [37.470, 127.005, 2900, 280, 1700, -0.28, 16.9],
+  ]
+  const mtnGroup = new T.Group()
+  mtnGroup.name = 'Seoul Mountain Ridges'
+  for (const [lat, lon, w, h, l, rot, seed] of ridges) {
+    const [mx, mz] = toXZ(lat, lon)
+    mtnGroup.add(buildMountainMesh(mx, mz, w, h, l, rot, baseHex, ridgeHex, snow, seed))
+  }
+  b.group.add(mtnGroup)
   b.group.traverse(o => { o.castShadow = false; o.receiveShadow = false })
   return b
 }
