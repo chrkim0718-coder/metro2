@@ -2,7 +2,7 @@
 #view,#heads-up,#pause-layer,#route-layer{position:absolute;inset:0;width:100%;height:100%}
 #view{touch-action:none;cursor:grab}
 #view:active{cursor:grabbing}
-#heads-up{pointer-events:none;background:linear-gradient(180deg,#01071152,transparent 24%,transparent 75%,#0306126b)}
+#heads-up{pointer-events:none;z-index:3;background:linear-gradient(180deg,#01071152,transparent 24%,transparent 75%,#0306126b)}
 #game button{pointer-events:auto}
 #heads-up .glass{background:var(--hud);backdrop-filter:blur(20px);border-color:#cddff032;border-radius:15px;box-shadow:0 3px 18px #0004}
 .game-top,.drive-bottom{display:flex;align-items:flex-start;justify-content:space-between;position:absolute;left:var(--pad);right:var(--pad)}
@@ -36,6 +36,20 @@
 #state-pill.alarm{color:#ff976d}
 #state-pill.alarm i{background:#ff7749;box-shadow:0 0 9px #ff825f}
 .drive-bottom{bottom:var(--pad);align-items:flex-end}
+.drive-left{display:flex;flex-direction:column;gap:8px;align-items:stretch}
+#heads-up .grade-card{padding:8px 11px 7px;border-radius:13px;pointer-events:none;width:225px;box-sizing:border-box}
+.grade-head{display:flex;align-items:center;justify-content:space-between;font-size:10px;font-weight:700;letter-spacing:.08em;color:#8fa3b8}
+.grade-rel{padding:1px 5px;border-radius:4px;font-size:9px;font-weight:700;letter-spacing:.04em;background:#ffffff12;color:#a9bccf}
+.grade-main{display:flex;align-items:baseline;gap:8px;margin-top:2px;font-variant-numeric:tabular-nums}
+.grade-main strong{font-family:"Barlow Condensed","Inter Variable",sans-serif;font-size:27px;line-height:1;font-weight:700;color:#d6e2ef}
+.grade-main span{font-size:11px;font-weight:750;letter-spacing:.06em;color:#9bb0c4}
+#grade-card[data-grade=uphill] .grade-main strong,#grade-card[data-grade=uphill] .grade-main span{color:#ffb85c}
+#grade-card[data-grade=downhill] .grade-main strong,#grade-card[data-grade=downhill] .grade-main span{color:#66c7ff}
+#grade-card[data-grade=level] .grade-main strong{color:#c9d8e6}
+.grade-next{margin-top:3px;font-size:10.5px;color:#b2c3d4;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grade-profile-wrap{margin-top:5px;padding-top:4px;border-top:1px solid #ffffff16}
+.grade-profile-svg{display:block;width:100%;height:42px;overflow:visible}
+.grade-axis{display:flex;justify-content:space-between;font-size:9px;color:#7f93a8;margin-top:1px;font-variant-numeric:tabular-nums}
 #game .speedo{min-height:152px;position:relative;align-items:flex-start;gap:5px;padding:6px 15px 34px 5px;pointer-events:none}
 .dial{position:relative;width:158px;height:110px;margin-top:3px}
 .speed-scale{width:100%;height:100%}
@@ -89,7 +103,7 @@
 #leg-score strong{color:var(--amber)}
 #hud-return{position:absolute;right:15px;top:15px;width:37px;height:37px;display:grid;place-items:center;border-radius:10px;background:#0004;opacity:.17}
 #hud-return:hover,#hud-return:focus{opacity:1}
-#pause-layer,#route-layer{background:#03081280;backdrop-filter:blur(7px);display:flex;align-items:center;justify-content:center;padding:max(12px,env(safe-area-inset-top)) 16px max(12px,env(safe-area-inset-bottom));box-sizing:border-box;z-index:4}
+#pause-layer,#route-layer{background:#03081280;backdrop-filter:blur(7px);display:flex;align-items:center;justify-content:center;padding:max(12px,env(safe-area-inset-top)) 16px max(12px,env(safe-area-inset-bottom));box-sizing:border-box;z-index:10}
 .menu-board,.route-board{width:min(390px,100%);padding:22px;max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:#151c26f7}
 .pause-title{display:flex;gap:14px;align-items:center}
 .pause-title .badge{--size:43px}
@@ -127,6 +141,8 @@
  .drive-metrics{padding-top:4px;gap:4px}.notch b{height:25px;min-width:35px;font-size:14px}
  .speed-limit{width:34px;height:34px;font-size:14px}
  #game .speedo{min-height:132px;padding-right:8px}
+ #heads-up .grade-card{width:190px;padding:7px 9px 6px}
+ .grade-main strong{font-size:23px}
  .console{width:203px;padding:12px}.trip{min-width:260px}.game-buttons{gap:0}
 }
 @media(max-width:820px),(max-height:570px){
@@ -138,6 +154,9 @@
  .dial{width:108px;height:77px}.dial strong{font-size:39px}.dial small{font-size:9px}
  .drive-metrics{width:37px}.speed-limit{width:29px;height:29px;font-size:12px;border-width:3px}
  #game .speedo{min-height:108px;padding:4px 7px 28px 2px;gap:2px}
+ #heads-up .grade-card{width:158px;padding:6px 8px 5px}
+ .grade-main strong{font-size:20px}.grade-main span{font-size:9.5px}.grade-next{font-size:9px}
+ .grade-profile-svg{height:32px}
  #guidance{font-size:9px;padding:7px 0;left:8px;right:8px}.notch span{font-size:9px}.notch b{height:21px}
  .console{width:174px;padding:10px}.keys-drive button{height:44px;gap:0;font-size:11px}.grid-n button{font-size:10px;height:25px}
  .grid-n,.keys-drive{margin-top:5px;gap:5px}.key-action{min-height:33px;font-size:11px;height:33px}
@@ -154,6 +173,9 @@
  .trip{min-width:0;max-width:65%;width:240px;padding:10px 11px 12px}
  .next-stop{gap:6px}.next-stop b{font-size:15px;letter-spacing:0}.next-stop small{display:none}
  .speedo,.console{margin-bottom:60px}#game[data-mode=drive] .speedo,#game[data-mode=drive] .console{margin-bottom:102px}
+ .drive-left{margin-bottom:60px}#game[data-mode=drive] .drive-left{margin-bottom:102px}
+ .drive-left .speedo{margin-bottom:0}#game[data-mode=drive] .drive-left .speedo{margin-bottom:0}
+ .grade-profile-wrap{display:none}
  .drive-bottom{bottom:calc(var(--pad) + env(safe-area-inset-bottom))}
  .dial{width:103px}.console{width:48%}#game .speedo{min-height:103px}
  .drive-metrics{width:30px}.speed-limit{height:28px;width:28px}.notch b{min-width:28px}
@@ -164,6 +186,7 @@
 @media(orientation:landscape) and (max-height:480px){
  .trip{padding-top:7px;min-width:205px}.next-stop{margin-top:2px}.trip-title .badge{--size:20px}.game-buttons{padding:3px}.game-buttons #watch,.game-buttons [data-act=hide],#guidance{display:none}
  #game .speedo{padding:0 4px 6px 0;min-height:0}.dial{width:97px}
+ .grade-profile-wrap{display:none}
  .views button{min-width:37px;height:32px}.views{padding:3px}#hint{display:none}
  .console{width:157px;padding:8px}#driver{padding-top:5px;margin-top:6px}.keys-drive button{height:37px}.keys-drive button .ico{display:none}.key-action{height:29px;min-height:29px}
  .right-tools{gap:6px}.game-top{pointer-events:none}#leg-score{top:76px}
@@ -374,6 +397,25 @@
 @media(orientation:landscape) and (max-width:550px){
   #game:lang(en) .views-and-action{left:calc(50% - 7px)}
   #game:lang(en) .views button{min-width:27px;padding-inline:4px}
+}
+/* Compact glass BGM widget */
+.bgm-widget{
+  display:flex;align-items:center;gap:6px;padding:4px 6px 4px 10px;border-radius:12px;
+  pointer-events:auto;max-width:236px;min-height:32px;box-sizing:border-box;
+}
+.bgm-widget .bgm-ico{display:inline-flex;align-items:center;color:#9bb0c4;flex:none;transition:color .2s}
+.bgm-widget.playing .bgm-ico{color:var(--route)}
+.bgm-widget.muted .bgm-title{opacity:.58}
+.bgm-widget .bgm-title{
+  font-size:12px;font-weight:580;color:#e9f1f8;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;max-width:116px;
+}
+.bgm-widget .bgm-ctrls{display:flex;align-items:center;gap:1px;margin-left:auto}
+.bgm-widget .ib{width:24px;height:24px;border-radius:7px}
+@media(max-width:665px){
+  .bgm-widget{max-width:192px;padding:3px 5px 3px 8px;min-height:28px}
+  .bgm-widget .bgm-title{font-size:11px;max-width:82px}
+  .bgm-widget .ib{width:22px;height:22px}
 }
 /* Mobile / touch virtual joystick */
 .vjoy{

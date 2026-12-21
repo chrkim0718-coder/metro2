@@ -87,6 +87,8 @@ export class RailWorld {
   private shadowPlane=new T.PlaneGeometry()
   private contacts:T.Mesh[]=[]
   private day:LightMode='day'
+  private eyeAdapt=1
+  private curOutside=1
   private rot={x:0,y:0}
   private fov=0
   private eyeDistance=0
@@ -535,8 +537,10 @@ export class RailWorld {
       }
       if(!s.pending)s.update(s.st.index===this.sim.current.index?this.sim.doors:0,s.st.d-this.sim.position)
     }
-    this.city.update(d,this.day,prefs.weather==='snow')
-    this.rivers.update(d,this.sim.elapsed,this.day,this.curEnv,this.atmosphere.sunDirection,this.fog.color,this.fog.density,this.precipitation.lightning)
+    const isSnow=prefs.weather==='snow'
+    const wetAmt=prefs.weather==='rain'?.82:prefs.weather==='storm'||prefs.weather==='thunder'?1:0
+    this.city.update(d,this.day,isSnow)
+    this.rivers.update(d,this.sim.elapsed,this.day,this.curEnv,this.atmosphere.sunDirection,this.fog.color,this.fog.density,this.precipitation.lightning,wetAmt,isSnow?1:0)
   }
   private locate(){
     const sim=this.sim,c=this.course,d=sim.position,t=this.train
@@ -554,7 +558,7 @@ export class RailWorld {
       contact.position.copy(car.position);contact.position.y+=.034
       contact.rotation.set(p.pitch-PI/2,yaw,0,'YXZ')
     }
-    t.update(sim.velocity,sim.notch,sim.left,sim.right,time,sim.stopped?sim.current.stop.name:sim.target.stop.name,sim.stopped,sim.lineSpeed)
+    t.update(sim.velocity,sim.notch,sim.left,sim.right,time,sim.stopped?sim.current.stop.name:sim.target.stop.name,sim.stopped,sim.lineSpeed,this.precipitation.wiperAngle)
     const a=t.cars[this.listenerCar]
     const camera=this.camera,mode=this.mode
     const small=Math.max(0,1.28-camera.aspect)
@@ -676,7 +680,21 @@ export class RailWorld {
     this.fog.color.copy(dark).lerp(inside,station*.65).lerp(env.fogAway,outside)
     if(flash>.01)this.fog.color.lerp(flashColor,Math.min(.6,flash*.55))
     this.fog.density=mix(.0175-.0057*station,clamp(env.fogDensity*.72,.00009,.00065),outside)
-    this.film.exposure=mix(.94-.17*station,clamp(env.exposure*.68,.54,1.05),outside)
+    this.curOutside=outside
+    const snowAmt=prefs.weather==='snow'?1:0
+    const wetAmt=prefs.weather==='rain'?.82:prefs.weather==='storm'||prefs.weather==='thunder'?1:0
+    this.kit.setWeather(snowAmt,wetAmt,outside)
+    if(dt>0)this.eyeAdapt+=(outside-this.eyeAdapt)*Math.min(1,dt*1.35)
+    else this.eyeAdapt=outside
+    const glareOvershoot=Math.max(0,outside-this.eyeAdapt)*(1-env.lamps)*.42
+    this.film.exposure=mix(.94-.17*station,clamp(env.exposure*.68,.54,1.05),outside)+glareOvershoot
+    this.film.tunnel=(1-outside)*(1-station*.65)
+    this.film.speed=sim.speed
+    this.film.cab=this.mode==='cab'?1:0
+    this.film.wet=this.precipitation.wetness
+    this.film.rainTime=this.precipitation.clock
+    this.film.wiperAngle=this.precipitation.wiperAngle
+    this.film.wiperActive=this.precipitation.wiperActive
     if(probes&&station>.02&&prefs.quality!=='low'&&this.film.colorSpace==='HDR'){
       if(this.reflectionAt!==s.index)this.captureEnvironment(s.index,s.d)
       if(this.localEnv){
@@ -746,6 +764,8 @@ export class RailWorld {
       speed:this.sim.speed,
       camMode:this.onPlatform?'exterior':this.mode,
       inTunnel:sheltered,
+      underground:this.course.tunnel(this.eyeDistance),
+      outside:sheltered?Math.min(.14,this.curOutside):this.curOutside,
       lamps:this.curEnv.lamps,
       camera:this.camera,
       car:this.train.cars[this.listenerCar],
@@ -766,6 +786,7 @@ export class RailWorld {
     if(this.npcs&&this.progress){
       this.npcs.update(this.sim.elapsed,this.sim.speed,this.mode==='passenger'?this.car:-1,this.seat,this.cabinLocalZ(),this.progress)
     }
+    this.rivers.renderReflection(this.renderer,this.camera,prefs.quality!=='low')
     this.film.render(this.scene,this.camera)
   }
   dispose(){

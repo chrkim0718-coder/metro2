@@ -17,6 +17,72 @@ const themes:Record<string,[number,number,number,number]>={
  A:[0xf5e1d5,0xe26560,0x945643,0xa19d95],I:[0xe5eaf0,0x3b77b7,0x364965,0x858d95],
  S:[0xe3eacc,0x96ba48,0x52635c,0x838b88],E:[0xe9ded6,0xb44878,0x574c58,0x777682]
 }
+type SeoulStyle={
+  wall:number;accent:number;dado:number;ceiling:number;floor:number;
+  finish:'porcelain'|'tile'|'cement';bulb:number;seat:number
+}
+// 43개 서울 2호선 본선 역별 고유 건축 스타일 (벽면·상단띠·걸레받이·천장·바닥·마감재·조명 색온도·벤치)
+const SEOUL_RAW:Record<string,[number,number,number,number,'porcelain'|'tile'|'cement',-1|0|1,number?]>={
+  '201':[0xb1624a,0x924f3a,0xc6c2b9,0x909191,'tile',0],
+  '202':[0xcbbf9f,0x9b947e,0xb8b3ac,0xc4ac92,'porcelain',-1],
+  '203':[0xebdbbb,0xb29b75,0xbeb9ae,0xcac2b2,'porcelain',0],
+  '204':[0xcbd9c9,0x758d80,0xd0cabe,0xa1a197,'tile',1],
+  '205':[0xd3d9cf,0x719598,0xb7b7b2,0xc2b49d,'porcelain',0],
+  '206':[0xe6d492,0xa3925b,0xb8b4ad,0xd0c7b4,'tile',-1],
+  '207':[0xe4d9e4,0x9d899b,0xbab6c0,0xb7b0b7,'porcelain',1],
+  '208':[0xe3d9c9,0x787671,0xa9a498,0x858686,'tile',-1],
+  '209':[0xe0ca85,0x9e8a54,0xc6c3ba,0xc0b198,'tile',0],
+  '210':[0xd4caa5,0xb6ad90,0x6a6d65,0x9e9687,'tile',-1],
+  '211':[0xc6cbbb,0x246a50,0x36594a,0xb5ae99,'porcelain',0],
+  '212':[0xbfc4b6,0x64695c,0x515452,0xaba59a,'tile',0],
+  '213':[0xc9cbc3,0x8d8b76,0x44464a,0xae9e91,'tile',1],
+  '214':[0xc7ccbf,0x486d56,0x454549,0xbeb09e,'porcelain',1,0x236046],
+  '215':[0xdedbc9,0x9da197,0x6e6960,0xcac0a9,'porcelain',-1,0x506764],
+  '216':[0xead8bc,0x915568,0xbdb8b7,0xc6b89e,'porcelain',-1],
+  '217':[0xe3e1da,0xb4bcbf,0xc4ccd0,0xcdc8c0,'porcelain',1],
+  '218':[0xe2dfda,0x774640,0xaea69b,0xa99f90,'porcelain',-1],
+  '219':[0xe1ddd1,0x8c6761,0x9fa3a0,0xd6cfc1,'porcelain',0],
+  '220':[0xdedbd4,0x454547,0xbeb8a7,0xbba58f,'porcelain',-1],
+  '221':[0xabc5b0,0x865047,0xb5b4aa,0xc0ae9c,'tile',0],
+  '222':[0xe2e2d9,0x939b9e,0xbac1c1,0xb2a69a,'porcelain',1],
+  '223':[0xebd492,0xad946d,0xb9ae99,0xc8b893,'tile',-1],
+  '224':[0xcdbc91,0xa28f70,0xbcb196,0xa69c90,'porcelain',-1],
+  '225':[0xc4c4be,0x8f9191,0xc1beb4,0xada9a2,'porcelain',0],
+  '226':[0xd5d4ca,0x829296,0xa6aaa7,0xaaa292,'tile',1],
+  '227':[0xc3bcac,0x8c8077,0xaca393,0x92897d,'porcelain',-1],
+  '228':[0xdad9cf,0x52635c,0xc0bbb3,0xb5aea2,'porcelain',0],
+  '229':[0xe5e6df,0xbec2bc,0xc2c4b9,0xb9b5a6,'porcelain',0],
+  '230':[0xe3dbc9,0x979c9e,0xbfb5a1,0xc3b49c,'porcelain',-1],
+  '231':[0xe3cfc1,0x847672,0x6e6556,0xbfbfba,'porcelain',0,0x3e5155],
+  '232':[0xc1ab91,0x815c47,0x5b5044,0x9d9688,'tile',-1,0x32575a],
+  '233':[0xd4c7aa,0x7a7160,0x575655,0xc3b5a4,'tile',0],
+  '234':[0xdddcd2,0xa0a3a0,0xb3b4af,0xbab4a9,'tile',0],
+  '235':[0xe4e4de,0xb6b8b6,0xbbbcb9,0xb3aea3,'porcelain',1],
+  '236':[0xabbccc,0x708393,0xb8b5a7,0xb9ac9f,'porcelain',0],
+  '237':[0xb7c4a9,0x467960,0x4b5353,0xb9b4a6,'porcelain',-1],
+  '238':[0xd3c6af,0x868989,0xbcae99,0xc4b394,'porcelain',-1],
+  '239':[0xe1d0c2,0xc38a85,0xc1b5af,0xd3c3ad,'porcelain',0],
+  '240':[0xcebfaa,0x796056,0xaca599,0xa6a198,'tile',-1,0x966b48],
+  '241':[0xe2e6df,0x9bb84b,0xc9cbc2,0xc6c1b2,'porcelain',1],
+  '242':[0xe0cb8e,0x847046,0x605b55,0xb6a78e,'tile',-1],
+  '243':[0xc4ccce,0x7a858e,0x868c90,0xa5a298,'tile',1],
+}
+const BULBS=[0xffecd0,0xfff9ee,0xe2f6ff]
+function seoulStyleFor(code:string):SeoulStyle|undefined{
+  const e=SEOUL_RAW[code]
+  if(!e)return undefined
+  const [wall,accent,ceiling,floor,finish,temp,seat]=e
+  return {
+    wall,
+    accent,
+    dado:tint(accent,0.58).getHex(),
+    ceiling,
+    floor,
+    finish,
+    bulb:BULBS[temp+1],
+    seat:seat??0x737f88,
+  }
+}
 const landmarks:Record<string,number[]>={
   E23:[0x474747,0xb64778,0x121319,0x39393e],
   E06:[0xc1cbc5,0x84bd81,0x385950,0x7d9389],
@@ -54,6 +120,7 @@ export class Station {
   private readonly island:boolean
   private readonly c:Course
   private readonly palette:number[]
+  private readonly seoulStyle?:SeoulStyle
   private readonly luxury:boolean
   private readonly historic:boolean
   private readonly shibuya:boolean
@@ -73,7 +140,10 @@ export class Station {
     this.a=st.d-st.half;this.z=st.d+st.half
     this.side=st.side
     this.seed=st.i*23+c.line.code.charCodeAt(0)*31
-    this.palette=landmarks[st.stop.code]??themes[c.line.code]
+    this.seoulStyle=seoulStyleFor(st.stop.code)
+    this.palette=this.seoulStyle
+      ?[this.seoulStyle.wall,this.seoulStyle.accent,this.seoulStyle.dado,this.seoulStyle.ceiling]
+      :(landmarks[st.stop.code]??themes[c.line.code])
     this.stacked=st.layout==='stacked'
     this.luxury=['시청','을지로입구','삼성','강남','잠실','홍대입구'].includes(st.stop.name)
     this.historic=['을지로3가','을지로4가','신당','왕십리'].includes(st.stop.name)
@@ -129,6 +199,7 @@ export class Station {
     do{this.jobs.shift()?.()}while(immediate&&this.jobs.length)
   }
   private wallFinish(){
+    if(this.seoulStyle)return this.seoulStyle.finish
     return this.luxury?'porcelain':this.historic?'tile':this.metal?'cement':'tile'
   }
   private platform(){
@@ -140,8 +211,9 @@ export class Station {
       return (.91+sideLight*.39)*(['G09','G10','E28'].includes(st.stop.code)?1.25:1)
     }
     const apron=(left:number,right:number)=>{
+      const floorTint=this.seoulStyle?.floor??0xffffff
       b.sweep('cement',a,z,[[left,-.39,.17],[left,.37,.38],[left+.135,f-.15,.54],[right-.135,f-.15,.54],[right,.37,.38],[right,-.39,.17]],0xa4a39d,2)
-      b.sweep('granite',a,z,[[left,f-.16,.55],[left,f],[left+.31,f,.9],[left+1.05,f,1.28],[(left+right)/2,f,1.1],[right-.45,f],[right,f],[right,f-.16,.38]],0xffffff,2.12,1.55,undefined,luminous)
+      b.sweep('granite',a,z,[[left,f-.16,.55],[left,f],[left+.31,f,.9],[left+1.05,f,1.28],[(left+right)/2,f,1.1],[right-.45,f],[right,f],[right,f-.16,.38]],floorTint,2.12,1.55,undefined,luminous)
       for(const x of [left+.3,right-.3]){
         b.sweep('paint',a,z,[[x-.025,f+.003],[x+.025,f+.003]],0xebe7d6)
       }
@@ -173,10 +245,12 @@ export class Station {
     const wallMat=this.wallFinish()
     for(const [x,sign] of [[wall,1],[farWall,-1]]){
       const high=this.elevated?(this.shibuya?1.68:f+1.63):y
-      const finish=landmarks[st.stop.code]?tiles:this.luxury?0xb8c1ce:tiles
+      const finish=this.seoulStyle||landmarks[st.stop.code]?tiles:this.luxury?0xb8c1ce:tiles
       b.sweep(wallMat,a,z,[[x,-.36,.19],[x,.86,.52],[x,1.36,.83],[x,2.7,1.19],[x,high,.53]],finish,b.kit.tile[wallMat],1.6,undefined,luminous)
       const bands=ginza?[[.89,.2,dark],[3.91,.255,trim],[3.73,.052,0x908a7c]]:
-        kyobashi?[[f+.11,.22,dark],[3.53,.17,0x795d41],[3.76,.27,0xb6a28a]]:[[f+.11,.22,dark],[f+.48,.056,trim],[3.34,.11,trim],[3.5,.03,dark]]
+        kyobashi?[[f+.11,.22,dark],[3.53,.17,0x795d41],[3.76,.27,0xb6a28a]]:
+        this.seoulStyle?[[f+.11,.24,dark],[f+.48,.06,trim],[3.38,.22,trim],[3.56,.04,dark]]:
+        [[f+.11,.22,dark],[f+.48,.056,trim],[3.34,.11,trim],[3.5,.03,dark]]
       if(kyobashi)b.sweep('strip',a,z,[[x+.037*sign,3.35],[x+.037*sign,3.53]],0xffb260)
       for(const [height,size,color] of bands){
         if(height<high)b.sweep('paint',a,z,[[x+.022*sign,height-size/2],[x+.022*sign,height+size/2]],color)
@@ -436,8 +510,8 @@ export class Station {
     const {batch:b,floor:f}=this
     for(let j=0;j<5;j++){
       const dz=d+(j-2)*.485
-      b.box('paint',dz,x,f+.432,.446,.095,.45,this.historic?0x975138:0x737f88)
-      b.box('paint',dz,x+s*.232,f+.645,.077,.478,.45,this.luxury?0x997d60:this.palette[2],0,0,-s*.11)
+      b.box('paint',dz,x,f+.432,.446,.095,.45,this.seoulStyle?this.seoulStyle.seat:this.historic?0x975138:0x737f88)
+      b.box('paint',dz,x+s*.232,f+.645,.077,.478,.45,this.seoulStyle?this.palette[1]:this.luxury?0x997d60:this.palette[2],0,0,-s*.11)
       b.box('steel',dz,x+s*.23,f+.812,.085,.028,.432,0x979690)
     }
     for(const o of [-1,1]){
@@ -519,7 +593,8 @@ export class Station {
     for(const x of xs){
       b.sweep('steel',a,z,[[x-.145,lightY-.035],[x-.145,lightY+.091],[x+.145,lightY+.091],[x+.145,lightY-.035]],0x7b8081)
       for(let d=st.d-Math.floor((st.half-1.4)/2.8)*2.8;d<z-1.16;d+=2.8){
-        b.box('lamp',d,x,lightY,.182,.072,ginza||tochomae?2.792:this.luxury?2.738:2.46,ginza||kyobashi?0xffebcf:this.luxury?0xffedc8:0xdbeaff)
+        const bulbCol=this.seoulStyle?this.seoulStyle.bulb:(ginza||kyobashi?0xffebcf:this.luxury?0xffedc8:0xdbeaff)
+        b.box('lamp',d,x,lightY,.182,.072,ginza||tochomae?2.792:this.luxury?2.738:2.46,bulbCol)
         b.box('base',d+1.25,x,lightY-.013,.207,.085,.017,0x52565a)
       }
     }

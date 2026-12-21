@@ -38,6 +38,12 @@ export class Surfaces{
   facades!:T.Texture
   private facadesPromise?:Promise<void>
   private released=false
+  readonly weatherUniforms={uSnow:{value:0},uWet:{value:0},uOutside:{value:1}}
+  setWeather(snow:number,wet:number,outside:number){
+    this.weatherUniforms.uSnow.value=snow
+    this.weatherUniforms.uWet.value=wet
+    this.weatherUniforms.uOutside.value=outside
+  }
   constructor(){
     this.set('base',new T.MeshStandardMaterial({roughness:.64,metalness:.08}))
     this.set('rubber',new T.MeshStandardMaterial({roughness:.91}))
@@ -204,10 +210,51 @@ export class Surfaces{
           step();return tex
         }))
         const glossy=['granite','tile','porcelain'].includes(key)
-        this.set(key,new T.MeshStandardMaterial({
+        const mat=new T.MeshStandardMaterial({
           map,normalMap,roughnessMap,normalScale:new T.Vector2().setScalar(glossy?.48:key==='stone'?1.25:.88),
           roughness:key==='granite'?.47:glossy?.55:.94,metalness:key==='grime'?.56:glossy?.1:0
-        }))
+        })
+        if(key==='stone'||key==='cement'||key==='bed'){
+          const snowGain=key==='stone'?.92:key==='bed'?.78:.72
+          mat.customProgramCacheKey=()=>`weather-surface-${key}-v1`
+          mat.onBeforeCompile=shader=>{
+            shader.uniforms.uSnow=this.weatherUniforms.uSnow
+            shader.uniforms.uWet=this.weatherUniforms.uWet
+            shader.uniforms.uOutside=this.weatherUniforms.uOutside
+            shader.vertexShader='varying vec3 vWPos;varying vec3 vWNorm;\n'+shader.vertexShader
+              .replace('#include <worldpos_vertex>',`
+                #include <worldpos_vertex>
+                vec4 wp=vec4(transformed,1.);
+                mat3 wnMat=mat3(modelMatrix);
+                #ifdef USE_INSTANCING
+                  wp=instanceMatrix*wp;
+                  wnMat=mat3(modelMatrix)*mat3(instanceMatrix);
+                #endif
+                vWPos=(modelMatrix*wp).xyz;
+                vWNorm=normalize(wnMat*objectNormal);
+              `)
+            shader.fragmentShader=`varying vec3 vWPos;varying vec3 vWNorm;uniform float uSnow;uniform float uWet;uniform float uOutside;
+              float wxHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+              float wxNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(wxHash(i),wxHash(i+vec2(1,0)),f.x),mix(wxHash(i+vec2(0,1)),wxHash(i+vec2(1,1)),f.x),f.y);}
+            \n`+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
+              #include <roughnessmap_fragment>
+              float upFace=smoothstep(.35,.88,vWNorm.y)*uOutside;
+              if(uSnow>.005&&upFace>.005){
+                float sn=wxNoise(vWPos.xz*.22)*.6+wxNoise(vWPos.xz*1.1)*.4;
+                float sMask=clamp(upFace*uSnow*${snowGain.toFixed(2)}*smoothstep(.22,.78,sn+.22),0.,1.);
+                diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.92,.95,.99),sMask);
+                roughnessFactor=mix(roughnessFactor,.93,sMask);
+              }
+              if(uWet>.005&&upFace>.005){
+                float wn=wxNoise(vWPos.xz*.16)*.65+wxNoise(vWPos.xz*.75)*.35;
+                float puddle=smoothstep(.34,.72,wn)*upFace*uWet;
+                diffuseColor.rgb*=1.-puddle*.24;
+                roughnessFactor=mix(roughnessFactor,.14,puddle);
+              }
+            `)
+          }
+        }
+        this.set(key,mat)
       })
     ])
     // The faces of instanced moulded parts are far smaller than one metre.
@@ -219,19 +266,33 @@ export class Surfaces{
     this.set('column',new T.MeshStandardMaterial({roughness:.83}))
     for(const [key,amount] of Object.entries(railParts)){
       const m=this.material(key)
-      m.customProgramCacheKey=()=> 'built-surface-v1'
+      const snowGain=key==='sleeper'?.82:key==='base'?.74:key==='paint'?.35:key==='column'?.45:0
+      const wetGain=key==='chrome'?0:.75
+      m.customProgramCacheKey=()=>`built-surface-v2-${key}`
       m.onBeforeCompile=shader=>{
         shader.uniforms.patina={value:patina}
         shader.uniforms.amount={value:amount}
-        shader.vertexShader='varying vec3 vMould;varying vec3 vScale;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+        shader.uniforms.uSnow=this.weatherUniforms.uSnow
+        shader.uniforms.uWet=this.weatherUniforms.uWet
+        shader.uniforms.uOutside=this.weatherUniforms.uOutside
+        shader.vertexShader='varying vec3 vMould;varying vec3 vScale;varying vec3 vWPos;varying vec3 vWNorm;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
           #include <begin_vertex>
           vScale=vec3(1.);
+          mat3 wRot=mat3(modelMatrix);
           #ifdef USE_INSTANCING
             vScale=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+            wRot=mat3(modelMatrix)*mat3(instanceMatrix);
+            vWPos=(modelMatrix*instanceMatrix*vec4(position,1.)).xyz;
+          #else
+            vWPos=(modelMatrix*vec4(position,1.)).xyz;
           #endif
+          vWNorm=normalize(wRot*objectNormal);
           vMould=position;
         `)
-        shader.fragmentShader='varying vec3 vMould;varying vec3 vScale;uniform sampler2D patina;uniform float amount;\n'+shader.fragmentShader
+        shader.fragmentShader=`varying vec3 vMould;varying vec3 vScale;varying vec3 vWPos;varying vec3 vWNorm;uniform sampler2D patina;uniform float amount;uniform float uSnow;uniform float uWet;uniform float uOutside;
+          float wxHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+          float wxNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(wxHash(i),wxHash(i+vec2(1,0)),f.x),mix(wxHash(i+vec2(0,1)),wxHash(i+vec2(1,1)),f.x),f.y);}
+        \n`+shader.fragmentShader
           .replace('#include <roughnessmap_fragment>',`
             #include <roughnessmap_fragment>
             vec3 obj=vMould*vScale;
@@ -246,6 +307,19 @@ export class Surfaces{
             diffuseColor.rgb*=mix(vec3(1.),dust,amount)*(1.-floorAO*amount*.52);
             diffuseColor.rgb+=vec3(corner*.019);
             roughnessFactor=clamp(roughnessFactor+(grain-.2)*amount,.05,1.);
+            float upFace=smoothstep(.42,.9,vWNorm.y)*uOutside;
+            if(${snowGain.toFixed(2)}>.001&&uSnow>.005&&upFace>.005){
+              float sn=wxNoise(vWPos.xz*.28)*.6+wxNoise(vWPos.xz*1.3)*.4;
+              float sMask=clamp(upFace*uSnow*${snowGain.toFixed(2)}*smoothstep(.26,.82,sn+.2),0.,1.);
+              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.92,.95,.99),sMask);
+              roughnessFactor=mix(roughnessFactor,.92,sMask);
+            }
+            if(${wetGain.toFixed(2)}>.001&&uWet>.005&&upFace>.005){
+              float wn=wxNoise(vWPos.xz*.18)*.65+wxNoise(vWPos.xz*.85)*.35;
+              float puddle=smoothstep(.38,.74,wn)*upFace*uWet*${wetGain.toFixed(2)};
+              diffuseColor.rgb*=1.-puddle*.22;
+              roughnessFactor=mix(roughnessFactor,.16,puddle);
+            }
           `)
       }
     }

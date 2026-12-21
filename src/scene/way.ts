@@ -175,6 +175,11 @@ function tunnel(b:Batch,a:number,z:number,tube:boolean){
         b.box('column',d,x,h/2-.27,.28,h+.22,.26,0x494746)
         b.box('base',d,x,h-.39,.56,.26,.42,0x5a5149)
         if(i%4===1)b.box('paint',d,x,.81,.306,.116,.274,0xbaa266)
+        if(i%11===2){
+          // 서울 지하철 터널 비상구/대피 유도등 (녹색 발광)
+          b.box('rubber',d,x,1.62,.31,.24,.36,0x17241e)
+          b.box('light',d,x,1.62,.325,.16,.28,new T.Color(.18,1.95,.72))
+        }
         b.box('base',d,x,h-.24,Math.abs(other(d))+wall*2,.23,.24,0x443e38)
       }
     })
@@ -243,27 +248,68 @@ function viaduct(b:Batch,a:number,z:number){
     return
   }
   // From an open portal the rails climb through a concrete cutting before
-  // reaching viaduct level. Follow the modelled ground instead of the camera.
+  // reaching viaduct level. Follow the modelled ground AND build a full
+  // U-shaped concrete approach cutting within 220m of every tunnel portal.
   const dir=oppositeSign(c)
   const leftShift=dir<0?(d:number)=>gapAt(c,d):offset(0)
   const rightShift=dir>0?(d:number)=>gapAt(c,d):offset(0)
+  const portalPts:number[]=[]
+  for(let i=1;i<c.track.zones.length;i++){
+    if(c.track.zones[i][1]!==c.track.zones[i-1][1])portalPts.push(c.track.zones[i][0])
+  }
+  const roofH=proportions(c).roof
   const banks=Math.max(1,Math.ceil((z-a)/4))
   for(let n=0;n<banks;n++){
     const start=a+n*(z-a)/banks,end=a+(n+1)*(z-a)/banks
     const d=(start+end)*.5,span=end-start+.09,p=c.frame(d)
     const upper=c.surfaceLevel(d)-p.y
     const river=c.track.water?.some(([q,r])=>d>q-10&&d<r+10)
+    let minPortal=Infinity
+    for(const pt of portalPts){
+      const dist=Math.abs(d-pt)
+      if(dist<minPortal)minPortal=dist
+    }
+    const ramp=!river&&minPortal<220?1-smoothstep(12,215,minPortal):0
+    const wallTop=ramp>0.01?Math.max(upper,1.05+(roofH+0.55-1.05)*ramp):upper
     for(const s of [-1,1]){
       const x=s<0?leftShift(d)-2.83:rightShift(d)+2.83
-      if(upper>-.8){
-        b.box('cement',d,x,(upper-.8)*.5,.38,upper+1.6,span,0x958d82)
-        b.box('column',d,x,upper+.45,.46,.78,span,0x777675)
-        b.box('steel',d,x,upper+.89,.44,.09,span,0x52565a)
-        b.box('column',d,x-s*.22,(upper+.78)*.5,.084,upper+.91,.087,0x514e48)
+      if(wallTop>-.8){
+        const wallH=wallTop+1.6
+        b.box('cement',d,x,(wallTop-.8)*.5,.44,wallH,span,0x9b968e)
+        b.box('column',d,x,wallTop+.42,.56,.72,span,0x7d7c79)
+        b.box('steel',d,x,wallTop+.84,.48,.09,span,0x555a5e)
+        // Formwork vertical expansion joints every ~8m
+        if(n%2===0)b.box('column',start,x-s*.23,(wallTop+.4)*.5,.06,wallH*.95,.07,0x67635c)
+        // Lower trackside cable tray along concrete cutting wall
+        if(ramp>0.12){
+          b.box('rubber',d,x-s*.26,.65,.12,.18,span,0x2e3136)
+          b.box('steel',d,x-s*.24,1.05,.09,.07,span,0x5e6368)
+        }
+        // Upper safety glass/parapet along U-cutting crest
+        b.box('glass',d,x,wallTop+1.52,.08,1.28,span-.16,0xa8c8d8)
+        b.box('steel',d,x,wallTop+2.18,.14,.08,span,0x5b646b)
+        b.box('steel',start,x,wallTop+1.52,.14,1.36,.14,0x586066)
+        // Linear wall-mounted approach lights inside the concrete cutting
+        if(n%4===1&&wallTop>1.8){
+          const ly=Math.min(wallTop-.55,2.45)
+          b.box('steel',d,x-s*.28,ly,.16,.22,1.24,0x363b40)
+          b.box('lamp',d,x-s*.36,ly,.07,.12,1.12,0xeaf4ff)
+        }
       }
-      if(!river && upper > -2.5){
-        b.box('base',d,x+s*2.2,upper-.08,4.2,.14,span+.2,0x777976)
+      // Seamless concrete shoulder slab at top of cutting to bridge ground cutout
+      if(!river&&(wallTop>-2.2||ramp>0.05)){
+        const deckW=ramp>0.05?14.0:4.2
+        b.box('base',d,x+s*(deckW*.5+0.22),wallTop+.12,deckW,.22,span+.24,0x777976)
       }
+    }
+    // Wayside green approach signal ~40m ahead of tunnel portal
+    if(ramp>0.55&&Math.abs(minPortal-40)<2.2){
+      const sx=rightShift(d)+2.05
+      b.box('steel',d,sx,1.2,.08,2.4,.08,0x5c6368)
+      b.box('rubber',d,sx,2.25,.30,.82,.22,0x1a1e22)
+      b.box('light',d-.12,sx,2.44,.14,.14,.04,new T.Color(.12,2.4,1.15))
+      b.box('base',d-.12,sx,2.14,.14,.14,.04,0x382825)
+      b.box('paint',d-.08,sx,1.62,.24,.24,.04,0xe8e8e2)
     }
   }
   b.sweep('cement',a,z,[[-2.72,-1.33],[-2.72,-.35],[-2.6,-.35],[2.52,-.35],[2.52,-1.33]],0xacaaa2,2,3.2,leftShift)
@@ -338,6 +384,9 @@ function portal(b:Batch,d:number,narrow:boolean){
   if(narrow)b.box('liner',d,other,h/2,Math.max(.1,span),h+1,.45,0x7a736e)
   b.box('cement',d,other/2,h+.85,span+2*wall+4.5,1.78,.7,0x7a7c78)
   b.box('steel',d,other/2,h-.11,span+2*wall,.15,.18,0x403732)
+  // 포털 상단 환기 루버 & 안전 유도등
+  b.box('paint',d,other/2,h+.88,span+wall*1.2,.68,.78,0x27362e)
+  b.box('light',d-.42,other/2,h+.32,1.6,.12,.06,new T.Color(1.4,1.65,1.35))
   for(const side of [-1,1]){
     const x=side<0?-1.82:1.81
     b.box('dim',d-.4,x,.54,.13,.22,.04,0xffbd42)

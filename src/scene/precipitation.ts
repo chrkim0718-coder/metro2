@@ -9,23 +9,6 @@ interface MicroDrop {
   phase: number
 }
 
-interface MovingDrop {
-  u: number
-  v: number
-  r: number
-  speedMul: number
-  tail: number
-  wobble: number
-}
-
-interface TrailDrop {
-  paneId: number
-  u: number
-  v: number
-  r: number
-  life: number
-}
-
 interface GlassPane {
   id: number
   isFront: boolean
@@ -74,16 +57,33 @@ export interface PrecipFrame {
   speed: number
   camMode: CameraType
   inTunnel: boolean
+  underground?: boolean
+  outside?: number
   lamps: number
   camera: T.PerspectiveCamera
   car: T.Object3D
   train: TrainWindowSpec
 }
 
-const SNOW_COUNT = 2600
-const RAIN_COUNT = 2400
+const SNOW_NEAR_COUNT = 1600
+const SNOW_MID_COUNT = 2800
+const SNOW_FAR_COUNT = 3400
+const RAIN_NEAR_COUNT = 2600
+const RAIN_FAR_COUNT = 3000
 
-function makePrecipField(count: number, boxX: number, boxY: number, boxZ: number, isSnow: boolean): T.Points {
+const WIPER_BINS = 32
+const WIPER_ANG_MIN = -0.85
+const WIPER_ANG_MAX = 0.60
+
+function makeSnowField(
+  count: number,
+  boxX: number,
+  boxY: number,
+  boxZ: number,
+  minSize: number,
+  maxSize: number,
+  maxPointPx: number,
+): T.Points {
   const geo = new T.BufferGeometry()
   const pos = new Float32Array(count * 3)
   const seed = new Float32Array(count * 4)
@@ -103,16 +103,21 @@ function makePrecipField(count: number, boxX: number, boxY: number, boxZ: number
     transparent: true,
     depthWrite: false,
     depthTest: true,
-    blending: isSnow ? T.NormalBlending : T.AdditiveBlending,
+    blending: T.NormalBlending,
     uniforms: {
       uTime: {value: 0},
       uCamPos: {value: new T.Vector3()},
       uBox: {value: new T.Vector3(boxX, boxY, boxZ)},
-      uColor: {value: new T.Color(isSnow ? 0xeaf2fb : 0xcad8ea)},
+      uColor: {value: new T.Color(0xf4f8fd)},
       uOpacity: {value: 0},
       uPixelRatio: {value: 1},
-      uWind: {value: new T.Vector3(0.8, isSnow ? -1.9 : -19.5, 0.3)},
-      uScale: {value: isSnow ? 1.0 : 1.0},
+      uWind: {value: new T.Vector3(0.65, -1.6, 0.25)},
+      uTrainVel: {value: new T.Vector3(0, 0, 0)},
+      uInvCar: {value: new T.Matrix4()},
+      uCarHalf: {value: new T.Vector3(1.65, 3.85, 10.2)},
+      uCarFloor: {value: 0.9},
+      uSizeRange: {value: new T.Vector2(minSize, maxSize)},
+      uMaxPx: {value: maxPointPx},
     },
     vertexShader: /* glsl */ `
       attribute vec4 aSeed;
@@ -121,71 +126,102 @@ function makePrecipField(count: number, boxX: number, boxY: number, boxZ: number
       uniform vec3 uBox;
       uniform float uPixelRatio;
       uniform vec3 uWind;
-      uniform float uScale;
+      uniform vec3 uTrainVel;
+      uniform mat4 uInvCar;
+      uniform vec3 uCarHalf;
+      uniform float uCarFloor;
+      uniform vec2 uSizeRange;
+      uniform float uMaxPx;
       varying float vAlpha;
-      varying float vSeed;
-      varying float vDist;
+      varying float vTint;
+      varying vec2 vFlowDir;
+      varying float vStretch;
 
       void main() {
         vec3 p = position;
-        float speedMul = 0.68 + aSeed.x * 0.72;
-        vec3 drift = uWind * uTime * speedMul;
-        ${
-          isSnow
-            ? `
-          float sway = sin(uTime * (0.9 + aSeed.y * 0.9) + aSeed.z * 6.2831) * (0.55 + aSeed.w * 0.85);
-          float swayZ = cos(uTime * (0.7 + aSeed.w * 0.8) + aSeed.x * 6.2831) * (0.45 + aSeed.y * 0.75);
-          p.x += drift.x + sway;
-          p.y += drift.y;
-          p.z += drift.z + swayZ;
-        `
-            : `
-          p += drift;
-        `
-        }
+        float speedMul = 0.62 + aSeed.x * 0.78;
+        vec3 drift = uWind * speedMul;
+        float phase = aSeed.z * 31.4159 + uTime * (0.65 + aSeed.y * 0.95);
+        vec3 sway = vec3(
+          sin(phase) * (0.38 + aSeed.w * 0.65),
+          sin(phase * 0.53 + aSeed.x * 6.2831) * 0.14,
+          cos(phase * 0.74) * (0.34 + aSeed.y * 0.58)
+        );
+        p += drift * uTime + sway;
+
         // Wrap smoothly around camera in 3D world space
         vec3 rel = mod(p - uCamPos + uBox * 0.5, uBox) - uBox * 0.5;
         vec3 world = uCamPos + rel;
+
+        // Cull flakes inside the train car envelope so snow never enters the cab/cabin
+        vec3 localCar = (uInvCar * vec4(world, 1.0)).xyz;
+        bool insideCar =
+          abs(localCar.x) < uCarHalf.x &&
+          localCar.y > uCarFloor - 0.4 &&
+          localCar.y < uCarHalf.y &&
+          abs(localCar.z) < uCarHalf.z;
+        if (insideCar) {
+          gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
+          gl_PointSize = 1.0;
+          vAlpha = 0.0;
+          vTint = 0.5;
+          vFlowDir = vec2(0.0, -1.0);
+          vStretch = 0.0;
+          return;
+        }
+
         vec4 mv = modelViewMatrix * vec4(world, 1.0);
+        vec4 clip0 = projectionMatrix * mv;
         float dist = length(mv.xyz);
-        vDist = dist;
-        vSeed = aSeed.w;
-        float nearFade = smoothstep(1.1, 3.2, dist);
-        float farFade = 1.0 - smoothstep(uBox.x * 0.28, uBox.x * 0.5, dist);
-        vAlpha = nearFade * farFade * (0.42 + 0.48 * aSeed.y);
-        float baseSize = ${isSnow ? '(4.8 + aSeed.x * 7.2)' : '(5.5 + aSeed.x * 6.5)'} * uScale;
-        gl_PointSize = clamp(baseSize * uPixelRatio * (18.0 / max(dist, 2.0)), 1.0, ${isSnow ? '18.0' : '22.0'});
-        gl_Position = projectionMatrix * mv;
+
+        // Relative screen-space motion vector for realistic speed streaks
+        vec3 relVel = drift - uTrainVel;
+        vec4 clip1 = projectionMatrix * (modelViewMatrix * vec4(world + relVel * 0.024, 1.0));
+        vec2 ndc0 = clip0.xy / max(abs(clip0.w), 0.001);
+        vec2 ndc1 = clip1.xy / max(abs(clip1.w), 0.001);
+        vec2 flow = ndc1 - ndc0;
+        float flowLen = length(flow);
+        vFlowDir = flowLen > 1e-4 ? flow / flowLen : vec2(0.0, -1.0);
+        vStretch = clamp(flowLen * 11.5, 0.0, 0.78);
+        vTint = aSeed.w;
+
+        // Smooth box-edge fade + near/far fade
+        vec3 boxNorm = abs(rel) / (uBox * 0.5);
+        float edgeFade = 1.0 - smoothstep(0.68, 0.99, max(boxNorm.x, max(boxNorm.y, boxNorm.z)));
+        float nearFade = smoothstep(1.35, 3.1, dist);
+        vAlpha = edgeFade * nearFade * (0.52 + 0.45 * aSeed.y);
+
+        float baseSize = mix(uSizeRange.x, uSizeRange.y, aSeed.x * aSeed.x);
+        float radiusPx = clamp(baseSize * uPixelRatio * (19.5 / max(dist, 1.6)), 1.6, uMaxPx);
+        float trailPx = min(radiusPx * 1.45, vStretch * radiusPx * 1.9);
+        gl_PointSize = clamp(radiusPx + trailPx, 1.6, uMaxPx * 1.8);
+        gl_Position = clip0;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform vec3 uColor;
       uniform float uOpacity;
       varying float vAlpha;
-      varying float vSeed;
-      varying float vDist;
+      varying float vTint;
+      varying vec2 vFlowDir;
+      varying float vStretch;
 
       void main() {
-        vec2 uv = gl_PointCoord - 0.5;
-        ${
-          isSnow
-            ? `
-          float d = length(uv);
-          if (d > 0.5) discard;
-          float soft = pow(max(0.0, 1.0 - d * 2.0), 1.65);
-          float core = smoothstep(0.24, 0.0, d) * 0.35;
-          gl_FragColor = vec4(uColor, (soft + core) * vAlpha * uOpacity);
-        `
-            : `
-          // Elongated raindrop streak
-          float streakX = abs(uv.x + uv.y * 0.22);
-          float maskX = smoothstep(0.095, 0.0, streakX);
-          float maskY = smoothstep(0.5, 0.06, abs(uv.y));
-          float a = maskX * maskY * vAlpha * uOpacity * 0.72;
-          if (a < 0.01) discard;
-          gl_FragColor = vec4(uColor, a);
-        `
-        }
+        if (vAlpha <= 0.004) discard;
+        vec2 uv = (gl_PointCoord - 0.5) * 2.0;
+        vec2 p = vec2(uv.x, -uv.y);
+        vec2 dir = vFlowDir;
+        vec2 perp = vec2(-dir.y, dir.x);
+        float aspect = 1.0 + vStretch * 2.2;
+        vec2 q = vec2(dot(p, dir), dot(p, perp) * aspect);
+        float r = length(q);
+        if (r > 1.0) discard;
+        // Dual soft outer halo + crisp bright snowflake core
+        float glow = 1.0 - smoothstep(0.10, 1.0, r);
+        float core = 1.0 - smoothstep(0.12, 0.64, r);
+        float alpha = (0.44 * glow + 0.56 * core) * vAlpha * uOpacity;
+        vec3 flakeTint = mix(vec3(0.85, 0.935, 1.0), vec3(1.0, 0.99, 0.945), vTint);
+        gl_FragColor = vec4(uColor * flakeTint, alpha);
       }
     `,
   })
@@ -195,6 +231,181 @@ function makePrecipField(count: number, boxX: number, boxY: number, boxZ: number
   pts.renderOrder = 8
   pts.visible = false
   return pts
+}
+
+function makeRainStreaks(
+  count: number,
+  boxX: number,
+  boxY: number,
+  boxZ: number,
+  widthMin: number,
+  widthMax: number,
+  lenMin: number,
+  lenMax: number,
+): T.Mesh {
+  const base = new T.BufferGeometry()
+  // Unit quad: x in [-0.5, 0.5] across streak, y in [-0.5, 0.5] along streak (-0.5 tail, +0.5 leading head)
+  base.setAttribute(
+    'position',
+    new T.BufferAttribute(
+      new Float32Array([
+        -0.5, -0.5, 0,
+         0.5, -0.5, 0,
+         0.5,  0.5, 0,
+        -0.5, -0.5, 0,
+         0.5,  0.5, 0,
+        -0.5,  0.5, 0,
+      ]),
+      3,
+    ),
+  )
+
+  const geo = new T.InstancedBufferGeometry()
+  geo.setAttribute('position', base.getAttribute('position'))
+  geo.instanceCount = count
+
+  const offsets = new Float32Array(count * 3)
+  const seeds = new Float32Array(count * 4)
+  for (let i = 0; i < count; i++) {
+    offsets[i * 3] = (Math.random() - 0.5) * boxX
+    offsets[i * 3 + 1] = (Math.random() - 0.5) * boxY
+    offsets[i * 3 + 2] = (Math.random() - 0.5) * boxZ
+    seeds[i * 4] = Math.random()
+    seeds[i * 4 + 1] = Math.random()
+    seeds[i * 4 + 2] = Math.random()
+    seeds[i * 4 + 3] = Math.random()
+  }
+  geo.setAttribute('aOffset', new T.InstancedBufferAttribute(offsets, 3))
+  geo.setAttribute('aSeed', new T.InstancedBufferAttribute(seeds, 4))
+  base.dispose()
+
+  const mat = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: T.DoubleSide,
+    blending: T.NormalBlending,
+    uniforms: {
+      uTime: {value: 0},
+      uCamPos: {value: new T.Vector3()},
+      uBox: {value: new T.Vector3(boxX, boxY, boxZ)},
+      uColor: {value: new T.Color(0xd2e1f0)},
+      uOpacity: {value: 0},
+      uWind: {value: new T.Vector3(-2.1, -21.0, 0.4)},
+      uTrainVel: {value: new T.Vector3(0, 0, 0)},
+      uInvCar: {value: new T.Matrix4()},
+      uCarHalf: {value: new T.Vector3(1.65, 3.85, 10.2)},
+      uCarFloor: {value: 0.9},
+      uWidthRange: {value: new T.Vector2(widthMin, widthMax)},
+      uLenRange: {value: new T.Vector2(lenMin, lenMax)},
+      uStorm: {value: 0},
+    },
+    vertexShader: /* glsl */ `
+      attribute vec3 aOffset;
+      attribute vec4 aSeed;
+      uniform float uTime;
+      uniform vec3 uCamPos;
+      uniform vec3 uBox;
+      uniform vec3 uWind;
+      uniform vec3 uTrainVel;
+      uniform mat4 uInvCar;
+      uniform vec3 uCarHalf;
+      uniform float uCarFloor;
+      uniform vec2 uWidthRange;
+      uniform vec2 uLenRange;
+      uniform float uStorm;
+      varying vec2 vUv;
+      varying float vAlpha;
+      varying float vGlint;
+
+      void main() {
+        float speedMul = 0.72 + aSeed.x * 0.62;
+        // Per-drop organic angle & cross-gust variation so rain never looks like rigid parallel lines
+        float gustPhase = uTime * (0.9 + aSeed.y * 0.7) + aSeed.z * 6.2831;
+        vec3 jitterWind = vec3(
+          (aSeed.w - 0.5) * (2.2 + uStorm * 3.2) + sin(gustPhase) * (0.85 + uStorm * 1.4),
+          0.0,
+          (aSeed.y - 0.5) * (1.8 + uStorm * 2.4) + cos(gustPhase * 0.8) * (0.65 + uStorm * 1.1)
+        );
+        vec3 dropVel = uWind * speedMul + jitterWind;
+        vec3 p = aOffset + dropVel * uTime;
+
+        vec3 rel = mod(p - uCamPos + uBox * 0.5, uBox) - uBox * 0.5;
+        vec3 world = uCamPos + rel;
+
+        // Cull rain streaks inside the train car envelope
+        vec3 localCar = (uInvCar * vec4(world, 1.0)).xyz;
+        bool insideCar =
+          abs(localCar.x) < uCarHalf.x &&
+          localCar.y > uCarFloor - 0.4 &&
+          localCar.y < uCarHalf.y &&
+          abs(localCar.z) < uCarHalf.z;
+        if (insideCar) {
+          gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
+          vUv = vec2(0.0);
+          vAlpha = 0.0;
+          vGlint = 0.0;
+          return;
+        }
+
+        // Dampen train velocity contribution slightly so side-views don't turn rain into rigid horizontal lasers
+        vec3 relVel = dropVel - uTrainVel * 0.42;
+        float relSpeed = length(relVel);
+        vec3 dir = relSpeed > 0.01 ? relVel / relSpeed : vec3(0.0, -1.0, 0.0);
+        vec3 toCam = uCamPos - world;
+        float dist = length(toCam);
+        vec3 viewDir = dist > 0.001 ? toCam / dist : vec3(0.0, 0.0, 1.0);
+        vec3 side = cross(dir, viewDir);
+        float sideLen = length(side);
+        side = sideLen > 0.001 ? side / sideLen : vec3(1.0, 0.0, 0.0);
+
+        // Delicate, natural streak length & thickness
+        float speedBoost = clamp(relSpeed / 22.0, 0.72, 1.65);
+        float streakLen = mix(uLenRange.x, uLenRange.y, aSeed.y) * speedBoost * (1.0 + uStorm * 0.25);
+        float distScale = clamp(dist * 0.019, 0.78, 2.15);
+        float streakW = mix(uWidthRange.x, uWidthRange.y, aSeed.w) * distScale;
+
+        vec3 corner = world + side * (position.x * streakW) + dir * (position.y * streakLen);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(corner, 1.0);
+
+        vUv = position.xy + 0.5;
+        vec3 boxNorm = abs(rel) / (uBox * 0.5);
+        float edgeFade = 1.0 - smoothstep(0.68, 0.99, max(boxNorm.x, max(boxNorm.y, boxNorm.z)));
+        float nearFade = smoothstep(1.5, 3.6, dist);
+        float oblique = smoothstep(0.10, 0.38, sideLen);
+        vAlpha = edgeFade * nearFade * oblique * (0.28 + 0.46 * aSeed.z);
+        vGlint = aSeed.w;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying float vAlpha;
+      varying float vGlint;
+
+      void main() {
+        if (vAlpha <= 0.004) discard;
+        // Soft Gaussian-like horizontal profile
+        float across = abs(vUv.x - 0.5) * 2.0;
+        float maskX = pow(max(0.0, 1.0 - across), 1.65);
+        // Tapered streak: bright leading head near vUv.y = 0.88, soft tail toward 0.0
+        float head = smoothstep(1.0, 0.82, vUv.y);
+        float tail = pow(clamp(vUv.y / 0.85, 0.0, 1.0), 1.35);
+        float profile = maskX * head * tail;
+        float a = profile * vAlpha * uOpacity;
+        if (a < 0.008) discard;
+        vec3 col = uColor * (0.9 + 0.25 * vGlint + 0.22 * smoothstep(0.65, 0.92, vUv.y));
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+  })
+
+  const mesh = new T.Mesh(geo, mat)
+  mesh.frustumCulled = false
+  mesh.renderOrder = 8
+  mesh.visible = false
+  return mesh
 }
 
 export class PrecipitationOverlay {
@@ -210,13 +421,43 @@ export class PrecipitationOverlay {
   private bolt: Bolt | null = null
   private lastWindSign = -1
   private wiperPhase = 0
+  private _wiperAngle = -0.18
+  private prevWiperAngle = -0.18
+  private _wetness = 0
+  private _wiperActive = 0
+  private readonly wiperBins = new Float32Array(WIPER_BINS).fill(1)
 
-  private snowField: T.Points
-  private rainField: T.Points
+  get wiperAngle(): number {
+    return this._wiperAngle
+  }
+
+  /** Normalized 0..1 wiper sweep position for post-processing shader sync. */
+  get wiperStroke(): number {
+    return Math.max(0, Math.min(1, (this._wiperAngle - WIPER_ANG_MIN) / (WIPER_ANG_MAX - WIPER_ANG_MIN)))
+  }
+
+  /** Smooth 0..1 glass wetness (builds up in rain/storm outside, dries gradually in tunnels). */
+  get wetness(): number {
+    return this._wetness
+  }
+
+  /** 0..1 wiper activity factor (1 when actively sweeping outside, 0 when parked). */
+  get wiperActive(): number {
+    return this._wiperActive
+  }
+
+  /** Elapsed simulation time in seconds for shader animation. */
+  get clock(): number {
+    return this.time
+  }
+
+  private snowNearField: T.Points
+  private snowMidField: T.Points
+  private snowFarField: T.Points
+  private rainNearField: T.Mesh
+  private rainFarField: T.Mesh
 
   private readonly microDrops: MicroDrop[] = []
-  private readonly movingDrops: MovingDrop[] = []
-  private readonly trailDrops: TrailDrop[] = []
   private readonly windStreaks: WindStreak[] = []
 
   private readonly _v = new T.Vector3()
@@ -233,20 +474,44 @@ export class PrecipitationOverlay {
   constructor() {
     this.canvas = document.createElement('canvas')
     this.canvas.id = 'gl-precip'
-    this.canvas.style.cssText =
-      'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:2;opacity:1;display:none;'
-    document.body.appendChild(this.canvas)
+    const gameHost = document.querySelector('#game')
+    if (gameHost) {
+      this.canvas.style.cssText =
+        'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;opacity:1;display:none;'
+      const viewEl = gameHost.querySelector('#view')
+      if (viewEl && viewEl.nextSibling) gameHost.insertBefore(this.canvas, viewEl.nextSibling)
+      else gameHost.appendChild(this.canvas)
+    } else {
+      this.canvas.style.cssText =
+        'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:1;opacity:1;display:none;'
+      document.body.appendChild(this.canvas)
+    }
     this.ctx = this.canvas.getContext('2d')!
-    this.snowField = makePrecipField(SNOW_COUNT, 68, 32, 68, true)
-    this.rainField = makePrecipField(RAIN_COUNT, 58, 34, 58, false)
-    this.snowField.name = 'seoul-3d-snow'
-    this.rainField.name = 'seoul-3d-rain'
+
+    this.snowNearField = makeSnowField(SNOW_NEAR_COUNT, 30, 16, 30, 5.2, 12.5, 18.0)
+    this.snowMidField = makeSnowField(SNOW_MID_COUNT, 52, 22, 52, 3.6, 8.8, 12.0)
+    this.snowFarField = makeSnowField(SNOW_FAR_COUNT, 112, 46, 112, 5.0, 11.0, 11.0)
+    this.rainNearField = makeRainStreaks(RAIN_NEAR_COUNT, 36, 24, 36, 0.009, 0.017, 0.58, 1.25)
+    this.rainFarField = makeRainStreaks(RAIN_FAR_COUNT, 92, 42, 92, 0.018, 0.032, 1.15, 2.25)
+
+    this.snowNearField.name = 'seoul-3d-snow-near'
+    this.snowMidField.name = 'seoul-3d-snow-mid'
+    this.snowFarField.name = 'seoul-3d-snow-far'
+    this.rainNearField.name = 'seoul-3d-rain-near'
+    this.rainFarField.name = 'seoul-3d-rain-far'
+
     window.addEventListener('resize', this.onResize)
     this.resize()
   }
 
   attachScene(scene: T.Scene) {
-    scene.add(this.snowField, this.rainField)
+    scene.add(
+      this.snowNearField,
+      this.snowMidField,
+      this.snowFarField,
+      this.rainNearField,
+      this.rainFarField,
+    )
   }
 
   get lightning(): number {
@@ -262,10 +527,17 @@ export class PrecipitationOverlay {
       nextMode === 'thunder' ||
       nextMode === 'snow'
     this.canvas.style.display = active ? 'block' : 'none'
-    this.snowField.visible = nextMode === 'snow'
-    this.rainField.visible = nextMode === 'rain' || nextMode === 'storm' || nextMode === 'thunder'
+    const isSnow = nextMode === 'snow'
+    const isRain = nextMode === 'rain' || nextMode === 'storm' || nextMode === 'thunder'
+    this.snowNearField.visible = isSnow
+    this.snowMidField.visible = isSnow
+    this.snowFarField.visible = isSnow
+    this.rainNearField.visible = isRain
+    this.rainFarField.visible = isRain
     if (!active) {
       this._lightning = 0
+      this._wetness = 0
+      this._wiperActive = 0
       this.bolt = null
       this.ctx.clearRect(0, 0, this.width, this.height)
     } else if (nextMode === 'storm' || nextMode === 'thunder') {
@@ -275,6 +547,7 @@ export class PrecipitationOverlay {
       this._lightning = 0
       this.bolt = null
     }
+    if (!isRain) this._wetness = 0
   }
 
   private resize() {
@@ -288,34 +561,19 @@ export class PrecipitationOverlay {
 
   private initParticles() {
     this.microDrops.length = 0
-    this.movingDrops.length = 0
-    this.trailDrops.length = 0
     this.windStreaks.length = 0
 
     const {width, height, dpr} = this
     const areaScale = Math.min(1.6, Math.max(0.75, (window.innerWidth * window.innerHeight) / (1280 * 720)))
-    const microCount = 260
-    const movingCount = 52
-    const windCount = Math.round(140 * areaScale)
+    const microCount = 240
+    const windCount = Math.round(130 * areaScale)
 
     for (let i = 0; i < microCount; i++) {
       this.microDrops.push({
         u: Math.random(),
         v: Math.random(),
-        r: (Math.random() * 1.45 + 0.5) * dpr,
+        r: (Math.random() * 1.4 + 0.55) * dpr,
         phase: Math.random() * Math.PI * 2,
-      })
-    }
-
-    for (let i = 0; i < movingCount; i++) {
-      const big = Math.random() < 0.42
-      this.movingDrops.push({
-        u: Math.random(),
-        v: Math.random(),
-        r: (big ? Math.random() * 2.2 + 1.9 : Math.random() * 1.4 + 1.1) * dpr,
-        speedMul: (big ? 1.2 : 0.8) + Math.random() * 0.7,
-        tail: big ? 0.09 + Math.random() * 0.08 : 0.045 + Math.random() * 0.045,
-        wobble: Math.random() * Math.PI * 2,
       })
     }
 
@@ -336,33 +594,78 @@ export class PrecipitationOverlay {
   private update3DField(frame: PrecipFrame) {
     const isSnow = this.mode === 'snow'
     const isRain = this.mode === 'rain' || this.mode === 'storm' || this.mode === 'thunder'
-    this.snowField.visible = isSnow && !frame.inTunnel
-    this.rainField.visible = isRain && !frame.inTunnel
-    if (frame.inTunnel) return
+    const outside = frame.outside !== undefined ? frame.outside : frame.inTunnel ? 0 : 1
+    const show = outside > 0.02
+
+    this.snowNearField.visible = isSnow && show
+    this.snowMidField.visible = isSnow && show
+    this.snowFarField.visible = isSnow && show
+    this.rainNearField.visible = isRain && show
+    this.rainFarField.visible = isRain && show
+    if (!show) return
 
     const camPos = frame.camera.position
     const speed = frame.speed
+    frame.car.updateMatrixWorld()
+    this._invCar.copy(frame.car.matrixWorld).invert()
+    this._carForward.set(0, 0, -1).applyQuaternion(frame.car.quaternion).multiplyScalar(speed)
+
+    const carHalfX = frame.train.width * 0.5 + 0.18
+    const carHalfY = frame.train.height + 0.15
+    const carHalfZ = frame.train.length * 0.5 + 0.22
+    const carFloor = frame.train.floor
+
     if (isSnow) {
-      const mat = this.snowField.material as T.ShaderMaterial
-      mat.uniforms.uTime.value = this.time
-      mat.uniforms.uCamPos.value.copy(camPos)
-      mat.uniforms.uPixelRatio.value = this.dpr
-      mat.uniforms.uOpacity.value = 0.88
-      mat.uniforms.uWind.value.set(0.9 + speed * 0.08, -(1.85 + speed * 0.03), 0.35)
-      if (frame.lamps > 0.45) mat.uniforms.uColor.value.setHex(0xb8cbe2)
-      else mat.uniforms.uColor.value.setHex(0xf2f7fc)
+      const colHex = frame.lamps > 0.45 ? 0xd2e1f2 : 0xf6f9fe
+      const layers: [T.Points, number, number][] = [
+        [this.snowNearField, 0.88, 1.0],
+        [this.snowMidField, 0.94, 0.92],
+        [this.snowFarField, 0.72, 0.78],
+      ]
+      for (const [field, alpha, windScale] of layers) {
+        const mat = field.material as T.ShaderMaterial
+        mat.uniforms.uTime.value = this.time
+        mat.uniforms.uCamPos.value.copy(camPos)
+        mat.uniforms.uPixelRatio.value = this.dpr
+        mat.uniforms.uOpacity.value = alpha * outside
+        mat.uniforms.uWind.value.set(
+          (0.62 + speed * 0.03) * windScale,
+          -(1.35 + speed * 0.015) * windScale,
+          0.24 * windScale,
+        )
+        mat.uniforms.uTrainVel.value.copy(this._carForward)
+        mat.uniforms.uInvCar.value.copy(this._invCar)
+        mat.uniforms.uCarHalf.value.set(carHalfX, carHalfY, carHalfZ)
+        mat.uniforms.uCarFloor.value = carFloor
+        mat.uniforms.uColor.value.setHex(colHex)
+      }
     } else if (isRain) {
       const isStorm = this.mode === 'storm' || this.mode === 'thunder'
-      const mat = this.rainField.material as T.ShaderMaterial
-      mat.uniforms.uTime.value = this.time
-      mat.uniforms.uCamPos.value.copy(camPos)
-      mat.uniforms.uPixelRatio.value = this.dpr
-      mat.uniforms.uOpacity.value = isStorm ? 0.9 : 0.68
-      mat.uniforms.uScale.value = isStorm ? 1.25 : 1.0
-      mat.uniforms.uWind.value.set(isStorm ? -4.8 : -2.1, isStorm ? -26 : -19.5, -speed * 0.25)
-      if (this._lightning > 0.05) mat.uniforms.uColor.value.setHex(0xeaf2ff)
-      else if (frame.lamps > 0.45) mat.uniforms.uColor.value.setHex(0xa8bdd4)
-      else mat.uniforms.uColor.value.setHex(0xd4e2f0)
+      const stormVal = isStorm ? 1.0 : 0.0
+      const colHex =
+        this._lightning > 0.05
+          ? 0xf0f6ff
+          : frame.lamps > 0.45
+            ? 0xaec2da
+            : 0xdce8f4
+
+      const layers: [T.Mesh, number][] = [
+        [this.rainNearField, isStorm ? 0.62 : 0.46],
+        [this.rainFarField, isStorm ? 0.44 : 0.30],
+      ]
+      for (const [mesh, alpha] of layers) {
+        const mat = mesh.material as T.ShaderMaterial
+        mat.uniforms.uTime.value = this.time
+        mat.uniforms.uCamPos.value.copy(camPos)
+        mat.uniforms.uOpacity.value = alpha * outside
+        mat.uniforms.uWind.value.set(isStorm ? -5.2 : -2.0, isStorm ? -25.5 : -19.5, isStorm ? 0.8 : 0.25)
+        mat.uniforms.uTrainVel.value.copy(this._carForward)
+        mat.uniforms.uInvCar.value.copy(this._invCar)
+        mat.uniforms.uCarHalf.value.set(carHalfX, carHalfY, carHalfZ)
+        mat.uniforms.uCarFloor.value = carFloor
+        mat.uniforms.uStorm.value = stormVal
+        mat.uniforms.uColor.value.setHex(colHex)
+      }
     }
   }
 
@@ -543,225 +846,114 @@ export class PrecipitationOverlay {
     return true
   }
 
-  private inWiperArc(u: number, v: number, wiperAngle: number): boolean {
-    // Check driver & co-driver wiper arcs anchored at bottom of front glass
-    const dxL = u - 0.28
-    const dyL = v
-    const rL = Math.hypot(dxL, dyL)
-    if (rL > 0.08 && rL < 0.72) {
-      const ang = Math.atan2(dxL, dyL)
-      if (ang > -0.78 && ang < 0.52 && Math.abs(ang - wiperAngle) < 0.55) return true
-    }
-    const dxR = u - 0.72
-    const rR = Math.hypot(dxR, dyL)
-    if (rR > 0.08 && rR < 0.72) {
-      const ang = Math.atan2(dxR, dyL)
-      if (ang > -0.78 && ang < 0.52 && Math.abs(ang - wiperAngle) < 0.55) return true
-    }
-    return false
+  private wiperAngleFromPhase(phase: number): number {
+    const s = Math.sin(phase)
+    const eased = Math.sign(s) * Math.pow(Math.abs(s), 0.78)
+    return -0.14 + eased * 0.64
   }
 
-  private drawWiperBlades(pane: GlassPane, wiperAngle: number) {
-    const {ctx, dpr} = this
-    const pBase = {sx: 0, sy: 0, scale: 1}
-    const pTip = {sx: 0, sy: 0, scale: 1}
-    for (const anchorU of [0.28, 0.72]) {
-      const len = 0.72
-      const tipU = anchorU + Math.sin(wiperAngle) * len * 0.56
-      const tipV = Math.cos(wiperAngle) * len
-      if (!this.projectPaneUV(pane, anchorU, -0.02, pBase)) continue
-      if (!this.projectPaneUV(pane, tipU, tipV, pTip)) continue
-
-      ctx.save()
-      ctx.lineCap = 'round'
-      // Subtle wiped rubber blade shadow + metallic arm
-      ctx.strokeStyle = 'rgba(12, 16, 20, 0.85)'
-      ctx.lineWidth = Math.max(3, 5.5 * dpr * pBase.scale)
-      ctx.beginPath()
-      ctx.moveTo(pBase.sx, pBase.sy)
-      ctx.lineTo(pTip.sx, pTip.sy)
-      ctx.stroke()
-
-      ctx.strokeStyle = 'rgba(52, 58, 66, 0.75)'
-      ctx.lineWidth = Math.max(1.2, 2.2 * dpr * pBase.scale)
-      ctx.beginPath()
-      ctx.moveTo(pBase.sx, pBase.sy)
-      ctx.lineTo(pTip.sx, pTip.sy)
-      ctx.stroke()
-      ctx.restore()
+  private updateWiperMemory(dt: number, sweeping: boolean, inTunnel: boolean) {
+    const refillRate = inTunnel
+      ? 0.0
+      : this.mode === 'storm' || this.mode === 'thunder'
+        ? 0.42
+        : this.mode === 'rain'
+          ? 0.25
+          : 0.18
+    for (let i = 0; i < WIPER_BINS; i++) {
+      this.wiperBins[i] = Math.min(1, this.wiperBins[i] + refillRate * dt)
     }
-  }
-
-  private drawWindowRain(dt: number, speed: number, inTunnel: boolean, lamps: number, isStorm: boolean, isCab: boolean) {
-    const {ctx, width, height, dpr, time} = this
-    const filmAlpha = isStorm ? (lamps > 0.4 ? 0.055 : 0.075) : (lamps > 0.4 ? 0.038 : 0.05)
-    ctx.fillStyle = lamps > 0.4 ? `rgba(120, 138, 160, ${filmAlpha})` : `rgba(202, 210, 208, ${filmAlpha})`
-    ctx.fillRect(0, 0, width, height)
-
-    const wiperSpeed = isStorm ? 4.4 : 2.5
-    if (isCab && !inTunnel) {
-      this.wiperPhase += dt * wiperSpeed
-    }
-    const wiperAngle = -0.15 + Math.sin(this.wiperPhase) * 0.62
-
-    const speedRatio = Math.min(2.6, speed / 14) * (isStorm ? 1.45 : 1.0)
-    const vib = Math.min(2.0, (isStorm ? 0.55 : 0.28) + speed / 16)
-    const windU = (speed < 0.8 ? 0 : speedRatio * 0.55) * (isStorm ? 1.25 : 1.0)
-    const gravV = -(0.18 + (isStorm ? 0.09 : 0))
-
-    if (!inTunnel) {
-      for (let i = 0; i < this.movingDrops.length; i++) {
-        const m = this.movingDrops[i]
-        m.u += windU * m.speedMul * dt
-        m.v += (gravV * (0.7 + 0.45 * m.speedMul) + Math.sin(time * 7 + m.wobble) * 0.015) * dt
-        if (m.u > 1.08) { m.u = -0.05; m.v = Math.random() }
-        else if (m.u < -0.08) { m.u = 1.05; m.v = Math.random() }
-        if (m.v < -0.08) { m.v = 1.04; m.u = Math.random() }
-        else if (m.v > 1.08) { m.v = -0.04; m.u = Math.random() }
+    if (!sweeping) return
+    const a0 = Math.min(this.prevWiperAngle, this._wiperAngle)
+    const a1 = Math.max(this.prevWiperAngle, this._wiperAngle)
+    for (let i = 0; i < WIPER_BINS; i++) {
+      const binAng = WIPER_ANG_MIN + ((i + 0.5) / WIPER_BINS) * (WIPER_ANG_MAX - WIPER_ANG_MIN)
+      if (binAng >= a0 - 0.06 && binAng <= a1 + 0.06) {
+        this.wiperBins[i] = 0
       }
     }
+  }
+
+  /** Returns 0 (freshly wiped clean) .. 1 (fully wet / outside wiper arc). */
+  private wiperVisibility(u: number, v: number): number {
+    let minVis = 1
+    for (const anchorU of [0.27, 0.73]) {
+      const dx = u - anchorU
+      const dy = v
+      const r = Math.hypot(dx, dy)
+      if (r > 0.08 && r < 0.76) {
+        const ang = Math.atan2(dx, dy)
+        if (ang >= WIPER_ANG_MIN && ang <= WIPER_ANG_MAX) {
+          const idx = Math.max(
+            0,
+            Math.min(WIPER_BINS - 1, Math.floor(((ang - WIPER_ANG_MIN) / (WIPER_ANG_MAX - WIPER_ANG_MIN)) * WIPER_BINS)),
+          )
+          const edgeFade = Math.min(1, Math.max(0, (0.76 - r) / 0.06))
+          const vis = 1 - edgeFade * (1 - this.wiperBins[idx])
+          if (vis < minVis) minVis = vis
+        }
+      }
+    }
+    return minVis
+  }
+
+  private drawWiperArcHint(pane: GlassPane, isSnow = false) {
+    const {ctx, dpr} = this
+    const tmp = {sx: 0, sy: 0, scale: 1}
+    for (const anchorU of [0.27, 0.73]) {
+      const arcPts: {sx: number; sy: number}[] = []
+      for (let k = 0; k <= 18; k++) {
+        const a = -0.78 + (1.32 * k) / 18
+        const au = anchorU + Math.sin(a) * 0.76 * 0.58
+        const av = Math.cos(a) * 0.76
+        if (this.projectPaneUV(pane, au, av, tmp)) arcPts.push({sx: tmp.sx, sy: tmp.sy})
+      }
+      if (arcPts.length > 2) {
+        ctx.save()
+        ctx.beginPath()
+        ctx.moveTo(arcPts[0].sx, arcPts[0].sy)
+        for (let k = 1; k < arcPts.length; k++) ctx.lineTo(arcPts[k].sx, arcPts[k].sy)
+        ctx.strokeStyle = isSnow ? 'rgba(235, 244, 255, 0.11)' : 'rgba(216, 230, 244, 0.09)'
+        ctx.lineWidth = Math.max(1.2, 2.0 * dpr)
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+  }
+
+  private drawWindowSnow(inTunnel: boolean, lamps: number, isCab: boolean) {
+    const {ctx, width, height, time} = this
+    const frostAlpha = lamps > 0.4 ? 0.018 : 0.024
+    ctx.fillStyle = `rgba(218, 232, 246, ${frostAlpha})`
+    ctx.fillRect(0, 0, width, height)
 
     const pt = {sx: 0, sy: 0, scale: 1}
-    const ptTail = {sx: 0, sy: 0, scale: 1}
-    const paneMap = new Map<number, GlassPane>()
-
-    for (const pane of this.visiblePanes) {
-      paneMap.set(pane.id, pane)
-      const areaM2 = Math.max(0.25, pane.widthM * pane.heightM)
-      const microLimit = Math.min(this.microDrops.length, Math.round((isStorm ? 115 : 85) * areaM2))
-      const seedU = ((pane.id * 0.3719) % 1 + 1) % 1
-      const seedV = ((pane.id * 0.6183) % 1 + 1) % 1
-
-      for (let i = 0; i < microLimit; i++) {
+    for (let p = 0; p < this.visiblePanes.length; p++) {
+      const pane = this.visiblePanes[p]
+      const seedU = (pane.id * 0.37) % 1
+      const seedV = (pane.id * 0.61) % 1
+      for (let i = 0; i < Math.min(110, this.microDrops.length); i++) {
         const d = this.microDrops[i]
         const u = (d.u + seedU) % 1
         const v = (d.v + seedV) % 1
-        if (isCab && pane.isFront && !inTunnel && this.inWiperArc(u, v, wiperAngle)) continue
+        const wipeMul = isCab && pane.isFront && !inTunnel ? this.wiperVisibility(u, v) : 1
+        if (wipeMul < 0.08) continue
         if (!this.projectPaneUV(pane, u, v, pt)) continue
-        const x = pt.sx + Math.sin(time * 22 + d.phase) * 0.45 * vib * dpr
-        const y = pt.sy + Math.cos(time * 25 + d.phase) * 0.4 * vib * dpr
-        const r = d.r * pt.scale
-
+        const r = Math.max(1.1, d.r * 1.25 * pt.scale)
+        const baseA = (0.28 + 0.24 * Math.sin(time * 0.8 + d.phase)) * (lamps > 0.4 ? 0.68 : 0.92) * wipeMul
+        // Soft outer halo + crisp icy center
         ctx.beginPath()
-        ctx.arc(x, y, r, 0, Math.PI * 2)
-        ctx.fillStyle = isStorm ? 'rgba(10, 14, 15, 0.46)' : 'rgba(12, 16, 15, 0.4)'
+        ctx.arc(pt.sx, pt.sy, r * 1.75, 0, Math.PI * 2)
+        ctx.fillStyle = `rgba(224, 238, 252, ${baseA * 0.26})`
         ctx.fill()
-
         ctx.beginPath()
-        ctx.arc(x - r * 0.26, y + r * 0.26, r * 0.48, 0, Math.PI * 2)
-        ctx.fillStyle = 'rgba(248, 252, 250, 0.78)'
+        ctx.arc(pt.sx, pt.sy, r * 0.8, 0, Math.PI * 2)
+        ctx.fillStyle = `rgba(246, 250, 255, ${baseA * 0.82})`
         ctx.fill()
       }
-
-      const movingLimit = Math.min(this.movingDrops.length, Math.max(6, Math.round((isStorm ? 22 : 16) * areaM2)))
-      for (let i = 0; i < movingLimit; i++) {
-        const m = this.movingDrops[i]
-        const u = (m.u + seedU) % 1
-        const v = (m.v + seedV) % 1
-        if (isCab && pane.isFront && !inTunnel && this.inWiperArc(u, v, wiperAngle)) continue
-        if (!this.projectPaneUV(pane, u, v, pt)) continue
-
-        let du: number
-        let dv: number
-        if (pane.isFront) {
-          const nx = (u - 0.5) * 2
-          const upPush = speed < 1.2 ? 0 : speedRatio * 0.26 * m.speedMul
-          du = nx * windU * 0.65 * m.speedMul
-          dv = gravV * (0.65 + 0.35 * m.speedMul) + upPush
-        } else {
-          du = windU * m.speedMul
-          dv = gravV * (0.75 + 0.45 * m.speedMul)
-        }
-
-        const mag = Math.hypot(du, dv) || 0.001
-        const tailU = (du / mag) * m.tail * Math.min(1.6, 0.55 + mag * 1.1)
-        const tailV = (dv / mag) * m.tail * Math.min(1.6, 0.55 + mag * 1.1)
-
-        if (!inTunnel && Math.random() < (isStorm ? 0.14 : 0.09) && this.trailDrops.length < 260) {
-          this.trailDrops.push({
-            paneId: pane.id,
-            u,
-            v,
-            r: Math.max(0.75 * dpr, m.r * (0.28 + Math.random() * 0.28)),
-            life: 1.0,
-          })
-        }
-
-        const r = m.r * pt.scale
-        let dropAngle = Math.PI / 2
-        let tailLen = 14 * dpr * pt.scale
-        if (this.projectPaneUV(pane, u - tailU, v - tailV, ptTail)) {
-          const dx = pt.sx - ptTail.sx
-          const dy = pt.sy - ptTail.sy
-          const screenLen = Math.hypot(dx, dy)
-          if (screenLen > 1) {
-            dropAngle = Math.atan2(dy, dx)
-            tailLen = Math.min(95 * dpr, screenLen)
-          }
-        }
-
-        ctx.save()
-        ctx.translate(pt.sx, pt.sy)
-        ctx.rotate(dropAngle)
-
-        const grad = ctx.createLinearGradient(0, 0, -tailLen, 0)
-        grad.addColorStop(0, 'rgba(255, 255, 255, 0.72)')
-        grad.addColorStop(0.25, 'rgba(20, 26, 25, 0.34)')
-        grad.addColorStop(0.7, 'rgba(220, 228, 226, 0.16)')
-        grad.addColorStop(1, 'rgba(255, 255, 255, 0)')
-
-        ctx.beginPath()
-        ctx.ellipse(-tailLen * 0.42, 0, tailLen * 0.58, r * 0.65, 0, 0, Math.PI * 2)
-        ctx.fillStyle = grad
-        ctx.fill()
-
-        ctx.beginPath()
-        ctx.moveTo(0, r * 0.12)
-        ctx.lineTo(-tailLen * 0.85, 0)
-        ctx.strokeStyle = 'rgba(245, 250, 248, 0.34)'
-        ctx.lineWidth = Math.max(1, r * 0.34)
-        ctx.stroke()
-
-        ctx.beginPath()
-        ctx.arc(0, 0, r, 0, Math.PI * 2)
-        ctx.fillStyle = 'rgba(15, 20, 18, 0.52)'
-        ctx.fill()
-
-        ctx.beginPath()
-        ctx.arc(-r * 0.28, -r * 0.22, r * 0.52, 0, Math.PI * 2)
-        ctx.fillStyle = 'rgba(252, 255, 254, 0.88)'
-        ctx.fill()
-
-        ctx.restore()
-      }
-
       if (isCab && pane.isFront && !inTunnel) {
-        this.drawWiperBlades(pane, wiperAngle)
+        this.drawWiperArcHint(pane, true)
       }
-    }
-
-    for (let i = this.trailDrops.length - 1; i >= 0; i--) {
-      const td = this.trailDrops[i]
-      td.life -= dt * 0.75
-      if (td.life <= 0) {
-        this.trailDrops.splice(i, 1)
-        continue
-      }
-      const pane = paneMap.get(td.paneId)
-      if (!pane || !this.projectPaneUV(pane, td.u, td.v, pt)) continue
-      if (isCab && pane.isFront && !inTunnel && this.inWiperArc(td.u, td.v, wiperAngle)) {
-        this.trailDrops.splice(i, 1)
-        continue
-      }
-      const r = td.r * pt.scale
-      ctx.beginPath()
-      ctx.arc(pt.sx, pt.sy, r, 0, Math.PI * 2)
-      ctx.fillStyle = `rgba(14, 18, 17, ${0.4 * td.life})`
-      ctx.fill()
-      ctx.beginPath()
-      ctx.arc(pt.sx - r * 0.25, pt.sy + r * 0.25, r * 0.48, 0, Math.PI * 2)
-      ctx.fillStyle = `rgba(248, 252, 250, ${0.7 * td.life})`
-      ctx.fill()
     }
   }
 
@@ -774,7 +966,7 @@ export class PrecipitationOverlay {
     ctx.lineCap = 'round'
 
     if (interior) {
-      ctx.fillStyle = lamps > 0.4 ? 'rgba(170, 184, 200, 0.035)' : 'rgba(220, 228, 225, 0.04)'
+      ctx.fillStyle = lamps > 0.4 ? 'rgba(170, 184, 200, 0.03)' : 'rgba(220, 228, 225, 0.035)'
       ctx.fillRect(0, 0, width, height)
     }
 
@@ -791,7 +983,7 @@ export class PrecipitationOverlay {
       const tailX = w.x - dirSign * w.len
       const grad = ctx.createLinearGradient(w.x, w.y, tailX, w.y - vy * 2)
       grad.addColorStop(0, 'rgba(240, 246, 250, 0)')
-      grad.addColorStop(0.5, `rgba(240, 246, 250, ${w.alpha * (interior ? 1.25 : 0.9)})`)
+      grad.addColorStop(0.5, `rgba(240, 246, 250, ${w.alpha * (interior ? 1.15 : 0.85)})`)
       grad.addColorStop(1, 'rgba(240, 246, 250, 0)')
       ctx.strokeStyle = grad
       ctx.lineWidth = (1.1 + w.depth * 1.4) * dpr
@@ -803,6 +995,7 @@ export class PrecipitationOverlay {
   }
 
   update(frame: PrecipFrame) {
+    const dt = Math.min(frame.dt || 1 / 60, 0.05)
     if (
       this.mode !== 'rain' &&
       this.mode !== 'wind' &&
@@ -810,13 +1003,41 @@ export class PrecipitationOverlay {
       this.mode !== 'thunder' &&
       this.mode !== 'snow'
     ) {
-      this.snowField.visible = false
-      this.rainField.visible = false
+      this.snowNearField.visible = false
+      this.snowMidField.visible = false
+      this.snowFarField.visible = false
+      this.rainNearField.visible = false
+      this.rainFarField.visible = false
+      this._wetness = Math.max(0, this._wetness - dt * 0.45)
+      this._wiperActive = Math.max(0, this._wiperActive - dt * 2)
+      this._wiperAngle += (-0.18 - this._wiperAngle) * Math.min(1, dt * 4)
       return
     }
-    const dt = Math.min(frame.dt || 1 / 60, 0.05)
+
     this.time += dt
     this.update3DField(frame)
+
+    const inUnderground = frame.underground !== undefined ? frame.underground : frame.inTunnel
+    const isRainMode = this.mode === 'rain' || this.mode === 'storm' || this.mode === 'thunder'
+    const isStorm = this.mode === 'storm' || this.mode === 'thunder'
+
+    // Smooth glass wetness: accumulates only when outside & uncovered (not under station roof or tunnel)
+    const targetWet = isRainMode && !inUnderground && !frame.inTunnel ? (isStorm ? 1.0 : 0.78) : 0.0
+    const wetRate = targetWet > this._wetness ? (isStorm ? 0.65 : 0.42) : 0.25
+    this._wetness += (targetWet - this._wetness) * Math.min(1, dt * wetRate)
+
+    const sweeping = !inUnderground && (isRainMode || this.mode === 'snow')
+    this.prevWiperAngle = this._wiperAngle
+    if (sweeping) {
+      const wSpd = isStorm ? 4.4 : this.mode === 'rain' ? 2.5 : 1.75
+      this.wiperPhase += dt * wSpd
+      this._wiperAngle = this.wiperAngleFromPhase(this.wiperPhase)
+      this._wiperActive = Math.min(1, this._wiperActive + dt * 3.5)
+    } else {
+      this._wiperAngle += (-0.18 - this._wiperAngle) * Math.min(1, dt * 4)
+      this._wiperActive = Math.max(0, this._wiperActive - dt * 2.0)
+    }
+    this.updateWiperMemory(dt, sweeping, frame.inTunnel)
 
     const {ctx, width, height, dpr} = this
     ctx.clearRect(0, 0, width, height)
@@ -840,11 +1061,11 @@ export class PrecipitationOverlay {
     }
 
     if (this.mode === 'rain') {
-      if (interior) this.drawWindowRain(dt, speed, inTunnel, lamps, false, isCab)
+      // Only 3D falling rain streaks + GPU windshield refraction (no static 2D canvas streaks)
+    } else if (this.mode === 'snow') {
+      if (interior) this.drawWindowSnow(inTunnel, lamps, isCab)
     } else if (this.mode === 'storm' || this.mode === 'thunder') {
       const isThunder = this.mode === 'thunder'
-      if (interior) this.drawWindowRain(dt, speed, inTunnel, lamps, true, isCab)
-      this.drawWind(dt, speed * (isThunder ? 1.4 : 1.25), interior, inTunnel, lamps)
 
       if (!inTunnel) {
         this.nextFlash -= dt
@@ -899,7 +1120,7 @@ export class PrecipitationOverlay {
         }
         if (this._lightning > 0.01) {
           ctx.fillStyle = `rgba(218, 232, 255, ${
-            this._lightning * (interior ? (isThunder ? 0.36 : 0.24) : isThunder ? 0.48 : 0.34)
+            this._lightning * (interior ? (isThunder ? 0.34 : 0.22) : isThunder ? 0.46 : 0.32)
           })`
           ctx.fillRect(0, 0, width, height)
           this._lightning *= Math.exp(-dt * (isThunder ? 7.5 : 9))
@@ -915,12 +1136,17 @@ export class PrecipitationOverlay {
 
   dispose() {
     window.removeEventListener('resize', this.onResize)
-    this.snowField.removeFromParent()
-    this.snowField.geometry.dispose()
-    ;(this.snowField.material as T.Material).dispose()
-    this.rainField.removeFromParent()
-    this.rainField.geometry.dispose()
-    ;(this.rainField.material as T.Material).dispose()
+    for (const obj of [
+      this.snowNearField,
+      this.snowMidField,
+      this.snowFarField,
+      this.rainNearField,
+      this.rainFarField,
+    ]) {
+      obj.removeFromParent()
+      obj.geometry.dispose()
+      ;(obj.material as T.Material).dispose()
+    }
     this.canvas.remove()
   }
 }

@@ -167,6 +167,15 @@ export class RailAudio {
   setCabinEventListener(fn: (clip: string) => void) {
     this.soundtrack.onCabinEvent = fn
   }
+  get bgmTrack() {
+    return this.soundtrack.currentTrack
+  }
+  get bgmPlaying() {
+    return this.soundtrack.isBgmPlaying
+  }
+  stepBgm(delta: 1 | -1) {
+    this.soundtrack.stepTrack(delta)
+  }
   playNpcVoice(npcId: string, kind: 'ask' | 'done', volume: number) {
     if (typeof Audio === 'undefined' || this.abort.signal.aborted) return
     this.stopNpcVoice()

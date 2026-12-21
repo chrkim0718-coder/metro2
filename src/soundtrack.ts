@@ -30,6 +30,23 @@ export const BGM_TRACKS = [
 
 export type BgmKey = (typeof BGM_TRACKS)[number]
 
+export const BGM_LABELS: Record<BgmKey, [ko: string, en: string]> = {
+  acoustic_folk: ['어쿠스틱 포크', 'Acoustic Folk'],
+  ambient_dawn: ['새벽 앰비언트', 'Ambient Dawn'],
+  bossa_sunset: ['노을 보사노바', 'Bossa Sunset'],
+  citypop_drive: ['시티팝 드라이브', 'Citypop Drive'],
+  classical_piano: ['클래식 피아노', 'Classical Piano'],
+  golden: ['골든 아워', 'Golden Hour'],
+  jazz_lounge: ['재즈 라운지', 'Jazz Lounge'],
+  lofi_cafe: ['로파이 카페', 'Lo-Fi Cafe'],
+  night: ['서울의 밤', 'Seoul Night'],
+  orchestral_hope: ['오케스트라', 'Orchestral Hope'],
+  rain: ['빗속의 선율', 'Rainy Mood'],
+  rainy_jazz: ['비 오는 재즈', 'Rainy Jazz'],
+  snow: ['눈 내리는 겨울', 'Winter Snow'],
+  synthwave_night: ['신스웨이브 나이트', 'Synthwave Night'],
+}
+
 /** Weather × Time-of-day track pools adapted from kuris/seoultrain. */
 const COMBO_POOLS: Record<string, readonly BgmKey[]> = {
   storm_night: ['rainy_jazz', 'rain', 'synthwave_night', 'orchestral_hope'],
@@ -105,6 +122,7 @@ export class SoundtrackPlayer {
   private headwayIndex = 0
   onCabinEvent?: (clip: string) => void
   private bgmKey: BgmKey | null = null
+  private manualTrack = false
   private combo = ''
   private bgmVol = 0
   private disposed = false
@@ -196,10 +214,27 @@ export class SoundtrackPlayer {
     el.volume = this.bgmVol
     el.addEventListener('ended', () => {
       if (this.bgmEl !== el || this.disposed) return
+      this.manualTrack = false
       this.startTrack(pickBgmTrack(this.combo || 'clear_day', this.bgmKey))
     }, { once: true })
     this.bgmEl = el
     el.play().catch(() => {})
+  }
+
+  get currentTrack(): BgmKey | null {
+    return this.bgmKey
+  }
+
+  get isBgmPlaying(): boolean {
+    return Boolean(this.bgmEl && !this.bgmEl.paused && this.bgmVol > 0.004)
+  }
+
+  stepTrack(delta: 1 | -1) {
+    if (this.disposed) return
+    const curIdx = this.bgmKey ? BGM_TRACKS.indexOf(this.bgmKey) : -1
+    const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + BGM_TRACKS.length) % BGM_TRACKS.length
+    this.manualTrack = true
+    this.startTrack(BGM_TRACKS[nextIdx])
   }
 
   update(opts: {
@@ -294,7 +329,7 @@ export class SoundtrackPlayer {
     }
 
     if (effectiveBgm > 0.001 && !paused) {
-      if (!this.bgmEl || (nextCombo !== this.combo && (!this.bgmKey || !(COMBO_POOLS[nextCombo] ?? []).includes(this.bgmKey)))) {
+      if (!this.bgmEl || (!this.manualTrack && nextCombo !== this.combo && (!this.bgmKey || !(COMBO_POOLS[nextCombo] ?? []).includes(this.bgmKey)))) {
         this.combo = nextCombo
         this.startTrack(pickBgmTrack(nextCombo, this.bgmKey))
       } else {

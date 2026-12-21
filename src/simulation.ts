@@ -1,5 +1,6 @@
 import {clamp, destIndex, mix, progressAt, type Journey, type Vehicle} from './lines.ts'
 import type {Course,Platform} from './course.ts'
+import {gradeAcceleration, type GradeSample} from './grade.ts'
 
 export type Phase='open'|'closing'|'closed'|'driving'|'stopped'|'opening'|'missed'|'end'
 export type Mode='ride'|'drive'
@@ -80,7 +81,13 @@ export class Simulation {
   get score(){return this.results.length?Math.round(this.results.reduce((a,b)=>a+b.score,0)/this.results.length):0}
   get destination(){return this.final.stop.name}
   get progress(){return clamp((this.position-this.current.d)/(this.target.d-this.current.d||1),0,1)}
-  get brakingDistance(){return this.speed*this.speed/(2*this.course.line.brake/3.6)+this.speed*.45}
+  get gradePermille(){return this.course.gradePermille(this.position)}
+  get gradeSample():GradeSample{return this.course.gradeSample(this.position)}
+  get brakingDistance(){
+    const service=this.course.line.brake/3.6
+    const effectiveBrake=Math.max(0.25,service-gradeAcceleration(this.gradePermille))
+    return this.speed*this.speed/(2*effectiveBrake)+this.speed*.45
+  }
   get reference(){return Math.min(this.course.suggested(this.position),Math.sqrt(1.32*Math.max(0,this.remaining))*3.6)}
   get left(){return this.current.side===-1?this.doors:0}
   get right(){return this.current.side===1?this.doors:0}
@@ -209,7 +216,7 @@ export class Simulation {
         if(auto&&t>1.2)this.recover()
         return
     }
-    const v=this.speed, line=this.course.line, grade=this.course.grade(this.position)
+    const v=this.speed, line=this.course.line, gradePermille=this.course.gradePermille(this.position)
     const maximum=this.reference/3.6, dist=this.remaining
     if(this.headwayHold>0){
       this.headwayHold=Math.max(0,this.headwayHold-dt)
@@ -224,7 +231,7 @@ export class Simulation {
     const power=line.accel/3.6*Math.min(1,11/(v||1))
     const service=line.brake/3.6
     const drag=.014+.000086*v*v
-    const rolling=-drag-grade*9.806
+    const rolling=-drag+gradeAcceleration(gradePermille)
     let a=this.notch>0?power*this.notch/5+rolling:this.notch===-9?-1.31+rolling:this.notch*service/8+rolling
     const approach=dist<Math.max(1.3,(v*v)/(2*.665)+v*.14)
     this.autoBraking=false
@@ -237,7 +244,10 @@ export class Simulation {
       if(auto || (a>command && (brake||v>=target-.12))){
         a=clamp(command,-1.29,power)
         this.autoBraking=a<-.05
-        if(auto)this.notch=a<-.04?-clamp(Math.round(-a/service*8),1,8):a>.028?clamp(Math.round(a/power*5),1,5):0
+        if(auto){
+          const net=a-rolling
+          this.notch=net<-.04?-clamp(Math.round(-net/service*8),1,8):net>.028?clamp(Math.round(net/power*5),1,5):0
+        }
       }
     }
     // Emergency braking for a missed stop, followed by an explicit re-spot.
@@ -253,7 +263,7 @@ export class Simulation {
     else this.accel+=clamp(a-this.accel,-jerk*dt,jerk*dt)
     if(v<.005&&this.notch<=0&&!auto&&this.accel<0)this.accel=0
     this.speed=clamp(v+this.accel*dt,0,(line.max+5)/3.6)
-    if(!auto&&this.notch<=0&&v<.005)this.speed=0
+    if(!auto&&this.notch<=0&&v<.005&&this.accel<=0)this.speed=0
     const dx=(v+this.speed)*.5*dt
     this.position+=dx;this.distanceTravelled+=dx
     this.maximum=Math.max(this.maximum,this.velocity)

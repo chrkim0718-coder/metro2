@@ -3,12 +3,12 @@ import shell from 'virtual:game-index'
 import {pageMeta} from '../src/page-meta.ts'
 
 // Link previews cannot depend on JavaScript, cookies or the player's preferences.
-const englishShell=shell.replace('lang="ja"','lang="en"')
-  .replaceAll(pageMeta.ja.title,pageMeta.en.title)
-  .replace(pageMeta.ja.description,pageMeta.en.description)
-  .replace(pageMeta.ja.social,pageMeta.en.social)
-  .replace(pageMeta.ja.locale,pageMeta.en.locale)
-  .replace('alt="読み込み中"','alt="Loading"')
+const englishShell=shell.replace('lang="ko"','lang="en"')
+  .replaceAll(pageMeta.ko.title,pageMeta.en.title)
+  .replace(pageMeta.ko.description,pageMeta.en.description)
+  .replace(pageMeta.ko.social,pageMeta.en.social)
+  .replace(pageMeta.ko.locale,pageMeta.en.locale)
+  .replace('alt="불러오는 중"','alt="Loading"')
 
 const headers={
   'X-Content-Type-Options':'nosniff',
@@ -35,7 +35,7 @@ export default {
       return new Response(request.method==='HEAD'?null:html,{headers:{...headers,
         'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache'}})
     }
-    if(env?.ASSETS&&/^\/(assets|art|audio|data|materials|licenses)\/|^\/(mark\.svg|robots\.txt)$/.test(pathname))return env.ASSETS.fetch(request)
+    if(env?.ASSETS&&/^\/(assets|art|audio|data|items|materials|models|licenses)\/|^\/(mark\.svg|robots\.txt|ads\.txt|privacy\.html)$/.test(pathname))return env.ASSETS.fetch(request)
     return new Response('Not found',{status:404,headers})
   }
 }

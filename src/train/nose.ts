@@ -1,7 +1,8 @@
+import { Group } from 'three'
 import type { TrainSpec } from './fleet'
 import {
   CoachMesh, alloy, chrome, clamp, gel, glassNote, glyph, ink, led, light, mix, paint, pane, rubber, sides,
-  trim, type Finish, type Surface, type V
+  trim, type Coatings, type Finish, type Surface, type V
 } from './geometry'
 import { painted, type CarSpace } from './shell'
 import {placard} from './printing'
@@ -342,8 +343,10 @@ export function nose(m:CoachMesh,f:TrainSpec,g:CarSpace,rear:boolean) {
       m.rod(trim,0x172023,q(mx-.039,my-.164),q(mx+.079,my+.197),.007,6)
     }
   }
-  wipe(-.671,sill(-.671)-.057,.291,.759)
-  if(['H','I','A','S'].includes(c))wipe(.574,sill(.574)-.051,-.179,.611)
+  if(!(m.detailed&&!rear)){
+    wipe(-.671,sill(-.671)-.057,.291,.759)
+    if(['H','I','A','S'].includes(c))wipe(.574,sill(.574)-.051,-.179,.611)
+  }
   // Polished lens cups and individual emitters, modeled separately per series.
   const beam=rear?0xf61b16:c==='S'?0xffe3a9:0xf2faff
   const roundLamp=(x:number,y:number,r:number,on=true,depth=.055)=>{
@@ -400,4 +403,94 @@ export function nose(m:CoachMesh,f:TrainSpec,g:CarSpace,rear:boolean) {
       m.fill(rubber,0x1b2729,S(.031),[[x*.487,b+.131],[x*.939,b+.131],[x*.939,b+.226],[x*.591,b+.226]])
     }
   }
+}
+
+export interface CabWiperRig {
+  root: Group
+  setSweep: (angle: number) => void
+}
+
+/** Real 3D articulated pantograph wiper mounted directly outside the lead cab windshield. */
+export function buildCabWiper(f: TrainSpec, g: CarSpace, coatings: Coatings): CabWiperRig {
+  const { code: c, floor: b } = f
+  const style = styles[c] ?? oval
+  const h = g.half, w = h * style.width, front = -f.length / 2 + .135
+  const sign = drivingSide(f)
+  const faceZ = (x: number, y: number) => {
+    const n = Math.abs(x) / h
+    const corner = clamp((n - .70) / .30)
+    const curve = style.curve * (.29 * n * n + .23 * n ** 6 + .48 * (1 - Math.sqrt(1 - .999 * corner * corner)))
+    const rake = style.rake * ((y - b) / 2) ** 2
+    return front + curve + rake
+  }
+  const px = -.671
+  const q = Math.abs(px / w)
+  const sillY =
+    c === 'G' ? b + .717
+    : c === 'M' ? b + .768 + .115 * q * q + .214 * q ** 6
+    : c === 'H' ? b + .856 + .034 * q * q
+    : c === 'T' ? b + .747 + .293 * clamp((q - .61) / .399)
+    : (c === 'Y' || c === 'Z' || c === 'F' || c === 'L2') ? b + .909 + .041 * q * q + .044 * q ** 6
+    : b + .773
+  const py = sillY - .057
+  const pz = faceZ(px, py) - .050
+
+  // Estimate windshield rake pitch so the wiper sweeps parallel to the glass
+  const pzTop = faceZ(px, py + .65) - .050
+  const rakePitch = Math.atan2(pzTop - pz, .65)
+
+  const root = new Group()
+  root.name = 'cab-wiper-3d'
+  root.position.set(sign * px, py, pz)
+  root.rotation.x = rakePitch
+
+  // Stationary pivot hub & chrome nut on the windshield sill
+  const hubMesh = new CoachMesh(true)
+  hubMesh.rod(trim, 0x161b20, [0, 0, .034], [0, 0, -.016], .034, 12)
+  hubMesh.rod(chrome, 0xbcc4ca, [0, 0, -.014], [0, 0, -.026], .017, 10)
+  root.add(hubMesh.build(coatings, 'wiper-hub'))
+
+  // Articulated twin pantograph arm group rotating around Z
+  const armGroup = new Group()
+  const jx = sign * .245
+  const jy = .445
+  const armMesh = new CoachMesh(true)
+  // Primary sculpted matte-black arm
+  armMesh.tube(trim, 0x14191e, [[0, 0, -.014], [sign * .045, .062, -.022], [jx, jy, -.016]], .0145, 8)
+  // Secondary parallel pantograph guide rod
+  armMesh.tube(trim, 0x3b4248, [[sign * .054, -.004, -.016], [sign * .088, .058, -.023], [jx + sign * .026, jy - .008, -.017]], .0075, 6)
+  // Articulated elbow hinge housing & metallic pivot bolt
+  armMesh.rod(trim, 0x181e24, [jx, jy, .004], [jx, jy, -.032], .024, 12)
+  armMesh.rod(chrome, 0xa8b2ba, [jx, jy, -.028], [jx, jy, -.038], .012, 10)
+  armGroup.add(armMesh.build(coatings, 'wiper-arm'))
+  root.add(armGroup)
+
+  // Counter-rotating wiper rubber blade + metallic spine + 4 pressure clips
+  const bladeGroup = new Group()
+  bladeGroup.position.set(jx, jy, -.006)
+  const bladeMesh = new CoachMesh(true)
+  const halfLen = .39
+  // Matte rubber lip sweeping against the glass
+  bladeMesh.tube(rubber, 0x0d1115, [[0, -halfLen, .006], [0, 0, .004], [0, halfLen, .006]], .013, 6)
+  // Metallic backing spine
+  bladeMesh.tube(trim, 0x454d55, [[0, -halfLen * .94, -.009], [0, 0, -.012], [0, halfLen * .94, -.009]], .0065, 6)
+  // Secondary pressure bridge bar & 4 claw clips
+  bladeMesh.rod(trim, 0x1d2329, [0, -halfLen * .48, -.018], [0, halfLen * .48, -.018], .0085, 6)
+  for (const frac of [-.78, -.32, .32, .78]) {
+    const cy = halfLen * frac
+    bladeMesh.rod(trim, 0x262d34, [0, cy, .005], [0, cy, -.018], .008, 6)
+  }
+  bladeGroup.add(bladeMesh.build(coatings, 'wiper-blade'))
+  armGroup.add(bladeGroup)
+
+  const setSweep = (angle: number) => {
+    // Rotate arm smoothly across windshield; counter-rotate blade to keep it aligned
+    const sweep = -sign * angle
+    armGroup.rotation.z = sweep
+    bladeGroup.rotation.z = -sweep * 0.64
+  }
+  // Rest at natural parked angle
+  setSweep(-0.18)
+
+  return { root, setSweep }
 }

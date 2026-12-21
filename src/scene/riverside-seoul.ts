@@ -32,13 +32,13 @@ const TREE_PALETTES = [
   [0x9c823b, 0xb57b36, 0x6e8544], // 은행·단풍 악센트
 ]
 
-function makeTurfMaterial(night: boolean): T.MeshStandardMaterial {
+function makeTurfMaterial(night: boolean, snow: boolean): T.MeshStandardMaterial {
   const mat = new T.MeshStandardMaterial({
-    color: night ? 0x1e3324 : 0x456b43,
+    color: snow ? (night ? 0x627082 : 0xdce5ef) : night ? 0x1e3324 : 0x456b43,
     roughness: 0.96,
     metalness: 0.0
   })
-  // seoultrain terrain-material.js 스타일 잔디 패치 & 튜프트 노이즈
+  // seoultrain terrain-material.js 스타일 잔디 패치 & 튜프트 노이즈 + 겨울 적설 블렌딩
   mat.onBeforeCompile = shader => {
     shader.vertexShader = 'varying vec3 vTurfPos;\n' + shader.vertexShader.replace('#include <worldpos_vertex>', `
       #include <worldpos_vertex>
@@ -57,9 +57,15 @@ function makeTurfMaterial(night: boolean): T.MeshStandardMaterial {
       float n8 = gNoise(xz / 8.0);
       float n32 = gNoise(xz / 32.0);
       float tuft = (n8 - 0.5) * 0.45 + (n2 - 0.5) * 0.35 + (n32 - 0.5) * 0.25;
+      ${snow ? `
+      float drift = smoothstep(0.22, 0.78, n8 * 0.6 + n32 * 0.4);
+      diffuseColor.rgb = mix(diffuseColor.rgb * 0.72, vec3(0.93, 0.96, 1.0), 0.55 + 0.38 * drift);
+      diffuseColor.rgb *= (0.94 + tuft * 0.16);
+      ` : `
       diffuseColor.rgb *= (1.0 + tuft);
       float straw = smoothstep(0.55, 0.78, gNoise(xz / 24.0)) * 0.42;
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.28, 1.14, 0.72), straw);
+      `}
     `)
   }
   return mat
@@ -110,7 +116,7 @@ export class SeoulCorridor {
     this.turfMats = []
   }
 
-  update(cx: number, cz: number, mode: LightMode, active: boolean) {
+  update(cx: number, cz: number, mode: LightMode, active: boolean, snow = false) {
     if (!this.data || !this.atlas) return
     if (!active) {
       if (this.batch) this.batch.group.visible = false
@@ -118,7 +124,7 @@ export class SeoulCorridor {
       for (const m of this.turfMeshes) m.visible = false
       return
     }
-    const key = `${Math.floor(cx / 600)},${Math.floor(cz / 600)}_${mode}`
+    const key = `${Math.floor(cx / 600)},${Math.floor(cz / 600)}_${mode}_${snow ? 1 : 0}`
     if (key === this.lastKey) {
       if (this.batch) this.batch.group.visible = true
       for (const m of this.treeMeshes) m.visible = true
@@ -134,9 +140,10 @@ export class SeoulCorridor {
     const rng = random(202603)
     const leaves: { m: T.Matrix4; color: T.Color }[][] = [[], [], [], []]
     const temp = new T.Object3D()
-    const turfMat = makeTurfMaterial(night)
+    const turfMat = makeTurfMaterial(night, snow)
     this.turfMats.push(turfMat)
 
+    const frostCol = new T.Color(0xdbe6f2)
     const addTree = (tx: number, ty: number, tz: number, h: number, baseYaw: number) => {
       const w = h * (0.85 + 0.45 * rng())
       const type = Math.floor(rng() * 4)
@@ -144,6 +151,7 @@ export class SeoulCorridor {
       const hex = pal[Math.floor(rng() * pal.length)]
       const shade = 0.72 + 0.36 * rng()
       const col = new T.Color(hex).multiplyScalar(shade)
+      if (snow) col.lerp(frostCol, 0.42 + rng() * 0.28)
       // 3면 교차(0°, 60°, 120°)로 어느 각도에서도 입체적 볼륨 유지
       for (let k = 0; k < 3; k++) {
         temp.position.set(tx, ty + h * 0.46, tz)
@@ -155,13 +163,14 @@ export class SeoulCorridor {
     }
 
     // 1. 주요 간선도로 리본 및 야간 가로등 (Three.js +Z 축 기준 yaw = +atan2(dx, dz))
-    const inRiver = (x: number, z: number) => {
+    const inRiver = (x: number, z: number, margin = 0) => {
       for (const [wa, wb] of this.c.track.water ?? []) {
-        const mid = (wa + wb) * 0.5, half = (wb - wa) * 0.44
+        const mid = (wa + wb) * 0.5
+        const half = Math.max(200, (wb - wa - 120) * 0.5) + margin
         const f = this.c.frame(mid)
         const along = (x - f.x) * f.dx + (z - f.z) * f.dz
         const side = Math.abs((x - f.x) * (-f.dz) + (z - f.z) * f.dx)
-        if (Math.abs(along) < half && side < 1800) return true
+        if (Math.abs(along) < half && side < 2420) return true
       }
       return false
     }
@@ -203,6 +212,7 @@ export class SeoulCorridor {
     // 2. 실제 공원 및 한강 녹지 (노이즈 잔디 지형 + 풍성한 3면 교차 나무)
     for (const [px, pz, pw, pl, yawMrad] of this.data.parks) {
       if ((px - cx) ** 2 + (pz - cz) ** 2 > 3400 ** 2) continue
+      if (inRiver(px, pz, Math.max(pw, pl) * 0.35)) continue
       const yaw = -yawMrad * 0.001
       const parkEnv = this.envelope.floor(px, pz, pw + 10, pl + 10, yaw)
       if (parkEnv > -4.0 && parkEnv < 12.5) continue
@@ -216,24 +226,26 @@ export class SeoulCorridor {
       for (let t = 0; t < treeCount; t++) {
         const tx = px + (rng() - 0.5) * pw * 0.88
         const tz = pz + (rng() - 0.5) * pl * 0.88
-        if (this.envelope.floor(tx, tz, 10, 10, 0) > 2) continue
+        if (inRiver(tx, tz, 18)) continue
+        if (this.envelope.floor(tx, tz, 12, 12, 0) > 2) continue
         addTree(tx, 1.48, tz, 5.5 + rng() * 7.5, rng() * Math.PI)
       }
     }
 
-    // 3. 한강 철교 양안 둔치 가로수 및 공원 수목
+    // 3. 한강 철교 양안 둔치 가로수 및 공원 수목 (수면·교량에서 충분히 후퇴 배치)
     for (const [a, z] of this.c.track.water ?? []) {
       const fMid = this.c.frame((a + z) * 0.5)
       if ((fMid.x - cx) ** 2 + (fMid.z - cz) ** 2 > 3200 ** 2) continue
       const spanLen = Math.max(400, z - a - 120)
       for (const o of [-1, 1]) {
-        const bx = fMid.x + fMid.dx * o * (spanLen * 0.5 + 14)
-        const bz = fMid.z + fMid.dz * o * (spanLen * 0.5 + 14)
+        const bx = fMid.x + fMid.dx * o * (spanLen * 0.5 + 24)
+        const bz = fMid.z + fMid.dz * o * (spanLen * 0.5 + 24)
         for (const side of [-1, 1]) {
-          for (let d = 24; d < 560; d += 12 + rng() * 12) {
-            const tx = bx - fMid.dz * d * side + (rng() - 0.5) * 8
-            const tz = bz + fMid.dx * d * side + (rng() - 0.5) * 8
-            addTree(tx, 1.18, tz, 5.5 + rng() * 6.5, fMid.yaw)
+          for (let d = 42; d < 640; d += 14 + rng() * 14) {
+            const tx = bx - fMid.dz * d * side + fMid.dx * o * (rng() * 12)
+            const tz = bz + fMid.dx * d * side + fMid.dz * o * (rng() * 12)
+            if (inRiver(tx, tz, 16)) continue
+            addTree(tx, 2.25, tz, 5.5 + rng() * 6.5, fMid.yaw)
           }
         }
       }

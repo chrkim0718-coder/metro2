@@ -5,7 +5,7 @@ import { makeCoatings } from './coatings'
 import { printing, type StopLabel, type RunLabels } from './printing'
 import { carSpace, roof, sidesAndDoors } from './shell'
 import { passengerSpace } from './interior'
-import { nose } from './nose'
+import { buildCabWiper, nose, type CabWiperRig } from './nose'
 import { cabPosition, driverCab, masterHandle, masterPosition } from './cab'
 import { equipment, pantograph } from './equipment'
 
@@ -27,7 +27,7 @@ export interface Train {
   /** Select the visible passenger interior without moving any axle or parent transform. */
   setInteriorCar:(index:number)=>void
   refreshLanguage:()=>void
-  update:(speedKmh:number,notch:number,leftDoor:number,rightDoor:number,timeSeconds:number,stationName:string,atStation?:boolean,lineSpeed?:number)=>void
+  update:(speedKmh:number,notch:number,leftDoor:number,rightDoor:number,timeSeconds:number,stationName:string,atStation?:boolean,lineSpeed?:number,wiperAngle?:number)=>void
   dispose:()=>void
 }
 
@@ -80,6 +80,7 @@ export function makeTrain(code:string,destination:string,service:string,stops:re
   const middle=buildCoach('coach')
   const role=(index:number):CarType=>index===0?'lead':index===f.count-1?'rear':'coach'
   let lever:Group|undefined
+  let wiper:CabWiperRig|undefined
   let selected=-1
   let disposed=false
   let collector:Group|undefined
@@ -113,6 +114,9 @@ export function makeTrain(code:string,destination:string,service:string,stops:re
         lever=remember(leverMesh.build(materials.coatings,'master controller'))
         lever.position.copy(masterPosition(f))
         saloon.add(lever)
+        wiper=buildCabWiper(f,carSpace(f,true),materials.coatings)
+        remember(wiper.root)
+        saloon.add(wiper.root)
       }
       saloons.set(type,saloon)
     }
@@ -134,7 +138,7 @@ export function makeTrain(code:string,destination:string,service:string,stops:re
     cab:cabPosition(f),passenger:new Vector3(-.038,f.floor+1.48,f.doors.at(-1)!+.055),
     setInteriorCar,
     refreshLanguage:prints.refreshLanguage,
-    update(speed,notch,left,right,time,next,atStation,lineSpeed){
+    update(speed,notch,left,right,time,next,atStation,lineSpeed,wiperAngle){
       const l=clamp(left),r=clamp(right)
       materials.doors.set(l,r)
       const dt=clamp(time-(lastTime??time),0,.25)
@@ -146,6 +150,7 @@ export function makeTrain(code:string,destination:string,service:string,stops:re
       lastSpeed=speed
       lastTime=time
       if(lever)lever.rotation.x=-clamp(notch,-9,5)*.069
+      if(wiper&&wiperAngle!==undefined)wiper.setSweep(wiperAngle)
       if(!distant)prints.update(speed,Math.round(notch),l,r,next,atStation,Math.round(lineSpeed??0))
     },
     dispose(){

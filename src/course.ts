@@ -1,4 +1,6 @@
 import {clamp, mix, segment, type Dir, type Line, type Point, type Stop} from './lines.ts'
+import {GradeProfile, classifyGrade, type ForwardProfile, type GradeSample} from './grade.ts'
+import {gradeSegmentsForLine} from './grade-data.ts'
 
 export interface TrackStop {
   d:number;i:number;side:Dir;src:number;span?:number;width?:number;level?:string
@@ -41,6 +43,7 @@ export class Course {
   length:number
   halfTrain:number
   lengthOfCar:number
+  readonly gradeProfile:GradeProfile|null
   private x:Float64Array
   private z:Float64Array
   private y:Float32Array
@@ -102,6 +105,8 @@ export class Course {
       const half=clamp((s.span||0)/2,this.halfTrain+5,this.halfTrain+16)
       return {...s,stop:line.stops[s.i],half,index,outside:!this.tunnel(s.d),edge:this.platformEdge(s,half)}
     })
+    const gradeSegments=gradeSegmentsForLine(line.code)
+    this.gradeProfile=gradeSegments?new GradeProfile(gradeSegments,this.length,dir):null
   }
   /** The wheelsets follow the track. A long rigid coach joins the two
    * bogie pivots on a chord and overhangs the outside of bends at each end. */
@@ -151,12 +156,38 @@ export class Course {
   tunnel(d:number){return !!this.tunnels[this.ix(d)]}
   suggested(d:number){return this.advisory[this.ix(d)]}
   curvature(d:number){return this.curves[this.ix(d)]}
-  grade(d:number){const i=this.ix(d);return (this.y[i+1]-this.y[i-1])/(2*STEP)}
+  private geometricGrade(d:number){const i=this.ix(d);return (this.y[i+1]-this.y[i-1])/(2*STEP)}
+  grade(d:number){return this.gradeProfile?this.gradeProfile.slopeAt(d):this.geometricGrade(d)}
+  gradePermille(d:number){return this.gradeProfile?this.gradeProfile.gradePermilleAt(d):this.geometricGrade(d)*1000}
+  gradeSample(d:number,lookaheadMeters=3000):GradeSample{
+    if(this.gradeProfile)return this.gradeProfile.sample(d,lookaheadMeters)
+    const slope=this.geometricGrade(d)
+    const permille=slope*1000
+    return {
+      gradientPermille:permille,
+      rawGradientPermille:permille,
+      slope,
+      elevation:this.y[this.ix(d)],
+      type:classifyGrade(permille),
+      reliability:'ESTIMATED',
+      nextChange:null,
+    }
+  }
+  forwardGradeProfile(d:number,horizon=1200,steps=48):ForwardProfile{
+    if(this.gradeProfile)return this.gradeProfile.forwardProfile(d,horizon,steps)
+    const count=Math.max(8,steps),dx=Math.max(100,horizon)/count
+    const baseY=this.y[this.ix(d)]
+    const points=Array.from({length:count+1},(_,k)=>{
+      const offset=k*dx,pos=d+offset,g=this.geometricGrade(pos)*1000
+      return {offset,relElevation:this.y[this.ix(pos)]-baseY,gradientPermille:g,type:classifyGrade(g)}
+    })
+    return {horizon:Math.max(100,horizon),points,markers:[]}
+  }
   frame(d:number):Frame{
     const t=clamp((d+margin)/STEP,1,this.x.length-2), i=t|0, f=t-i
     const yaw=mix(this.heading[i],this.heading[i+1],f)
     return {x:mix(this.x[i],this.x[i+1],f),y:mix(this.y[i],this.y[i+1],f),z:mix(this.z[i],this.z[i+1],f),
-      dx:-Math.sin(yaw),dz:-Math.cos(yaw),yaw,pitch:Math.atan(this.grade(d))}
+      dx:-Math.sin(yaw),dz:-Math.cos(yaw),yaw,pitch:Math.atan(this.geometricGrade(d))}
   }
   place(d:number,lateral:number,height=0){
     const p=this.frame(d)

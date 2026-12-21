@@ -154,6 +154,7 @@ export class Game {
       }
       this.hud.npcPrompt(nearNpc,this.progress)
       this.hud.updateQuest(this.progress)
+      this.hud.updateBgm(this.audio.bgmTrack,this.audio.bgmPlaying,prefs.bgm&&!prefs.muted)
       this.playAudio()
     }
     if(s.phase==='end')this.pause(true)
@@ -307,6 +308,21 @@ export class Game {
         prefs.weather=next.id;savePrefs();this.applySettings()
         toast(`${tr('날씨','Weather')}: ${tr(next.ko,next.en)}`,2000);break
       }
+      case 'bgm-toggle':
+        prefs.bgm=!prefs.bgm
+        if(prefs.bgm&&prefs.muted)prefs.muted=false
+        savePrefs()
+        this.playAudio()
+        this.hud.updateBgm(this.audio.bgmTrack,this.audio.bgmPlaying,prefs.bgm&&!prefs.muted)
+        break
+      case 'bgm-prev':
+      case 'bgm-next':
+        if(!prefs.bgm){prefs.bgm=true;savePrefs()}
+        if(prefs.muted){prefs.muted=false;savePrefs()}
+        this.audio.stepBgm(k==='bgm-next'?1:-1)
+        this.playAudio()
+        this.hud.updateBgm(this.audio.bgmTrack,true,true)
+        break
       case 'power':s.setNotch(s.notch+1);break
       case 'brake':s.setNotch(s.notch-1);break
       case 'neutral':s.setNotch(0);break

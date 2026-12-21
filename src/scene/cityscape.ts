@@ -27,76 +27,185 @@ let cachedSky:Promise<[...Block,number][]>|undefined
 async function parseSky(){
   return JSON.parse(new TextDecoder().decode(await unzip('/data/seoul-sky.bin')))
 }
-// Pane limits in pixels within each 627 px source module.
-const panes=[
-  {x:[[58,112],[118,170],[316,369],[374,438],[445,500]],y:[[90,131],[269,313],[450,497]]},
-  {x:[[67,124],[130,183],[358,385],[393,425],[431,481],[488,524]],y:[[81,129],[266,311],[450,497]]},
-  {x:[[46,107],[113,171],[188,242],[249,305],[324,377],[383,440],[458,512],[520,579]],y:[[42,128],[219,305],[399,485],[581,623]]},
-  {x:[[7,59],[66,118],[125,177],[185,242],[249,311],[318,372],[379,431],[439,496],[505,557],[565,620]],y:[[23,116],[152,244],[278,369],[403,498],[533,621]]}
-]
-function windowLight(n:number){
-  const rng=random(n+8191),layout=panes[n]
-  const map=canvasMap(1024,1024,p=>{
-    p.fillStyle='#000';p.fillRect(0,0,1024,1024)
-    for(let y=0;y<4;y++)for(let x=0;x<4;x++){
-      p.save();p.translate(x*256,y*256);p.scale(256/(.494*1254),256/(.494*1254));p.translate(-3.762,-3.762)
-      for(const [a,b] of layout.y){
-        let occupied=false,tone=''
-        for(const [i,[l,r]] of layout.x.entries()){
-          if(i===0||i%2===0||rng()<.31){
-            occupied=rng()<(n>1?.39:.57)
-            tone=n>1?(rng()<.31?'#ffda94':'#c5dfef'):(rng()<.28?'#e4eff8':'#ffd28a')
-          }
-          if(!occupied)continue
-          const height=b-a
-          const shade=rng()>.78?rng()*.57*height:0
-          const glow=p.createLinearGradient(0,a,0,b)
-          glow.addColorStop(0,tone);glow.addColorStop(.5,tone+'df');glow.addColorStop(1,tone+'79')
-          p.globalAlpha=.47+rng()*.5
-          p.fillStyle=glow;p.fillRect(l,a+shade,r-l,height-shade)
-          p.fillStyle=tone+'63';p.fillRect(l,a,r-l,shade)
-          if(n<2&&rng()>.32){
-            for(let j=0;j<6;j++){p.fillStyle='#44271044';p.fillRect(l+j*(r-l)/6,a,3,height)}
-          }
-          if(n>=2&&shade<4){p.fillStyle='#fcfffc';p.fillRect(l+7,a+14,r-l-14,3)}
-          if(i%3===1&&rng()>.58){p.fillStyle='#151921b3';p.fillRect(l+3,b-height*.27,(r-l)*.53,height*.27)}
-        }
-      }
-      p.restore()
-    }
-  })
-  map.wrapS=map.wrapT=T.RepeatWrapping
-  return map
-}
 export function facade(kit:Surfaces,n:number,mode:LightMode){
   const id='facade'+n+mode
   if(kit.has(id))return id
-  const night=mode==='night',day=mode==='day'
-  const tex=kit.facades
-  const lit=day?undefined:kit.keep(windowLight(n))
-  const mat=new T.MeshStandardMaterial({map:tex,roughness:n===3?.21:.74,metalness:n===3?.42:.06})
-  if(lit){mat.emissiveMap=lit;mat.emissive.set(0xfff8ec);mat.emissiveIntensity=night?1.26:.47}
-  mat.customProgramCacheKey=()=> 'city-uv3'
+  const night=mode==='night',dusk=mode==='dusk'
+  const isOffice=n===3,isApt=n===1||n===2
+  const bayW=isOffice?2.35:isApt?2.75:2.6
+  const floorH=isOffice?3.65:isApt?3.0:3.15
+  const skyTintHex=night?0x182744:dusk?0xdc9a6c:0xb8d4ec
+  const sunTintHex=night?0x6f84b8:dusk?0xffa85c:0xfff4de
+  const nightLevel=night?1.0:dusk?0.48:0.0
+  const mat=new T.MeshStandardMaterial({
+    roughness:isOffice?.22:.72,
+    metalness:isOffice?.44:.08,
+  })
+  mat.customProgramCacheKey=()=>`seoul-proc-facade-v1-${n}-${mode}`
   mat.onBeforeCompile=shader=>{
-    shader.uniforms.region={value:new T.Vector2((n%2)*.5,n<2?.5:0)}
-    shader.uniforms.moduleSize={value:new T.Vector2(n===3?12:10,n===3?12.8:9.6)}
-    shader.vertexShader='uniform vec2 moduleSize;\n'+shader.vertexShader.replace('#include <uv_vertex>',`
-      #include <uv_vertex>
-      #ifdef USE_INSTANCING
-        vec2 scale=vec2(abs(normal.x)>.4 ? length(instanceMatrix[2].xyz) : length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz));
-        vMapUv=uv*max(vec2(1.),floor(scale/moduleSize+.45));
-        vec2 buildingSeed=fract(instanceMatrix[3].xz*vec2(.17317,.0912));
-        if(buildingSeed.y>.5)vMapUv.x=-vMapUv.x;
-        #ifdef USE_EMISSIVEMAP
-          vEmissiveMapUv=(vMapUv+floor(buildingSeed*4.))*.25;
+    shader.uniforms.uBaySize={value:new T.Vector2(bayW,floorH)}
+    shader.uniforms.uSkyTint={value:new T.Color(skyTintHex)}
+    shader.uniforms.uSunTint={value:new T.Color(sunTintHex)}
+    shader.uniforms.uNight={value:nightLevel}
+    shader.uniforms.uSnow=kit.weatherUniforms.uSnow
+    shader.uniforms.uWet=kit.weatherUniforms.uWet
+    shader.vertexShader=`uniform vec2 uBaySize;varying vec2 vBayUv;varying float vBldId;varying float vRelY;varying vec3 vWPos;varying vec3 vWNorm;\n`+shader.vertexShader
+      .replace('#include <begin_vertex>',`
+        #include <begin_vertex>
+        vRelY=position.y+.5;
+        vec4 wp=vec4(position,1.);
+        mat3 wnMat=mat3(modelMatrix);
+        vec2 fScale=vec2(12.,24.);
+        vBldId=17.;
+        #ifdef USE_INSTANCING
+          fScale=vec2(abs(objectNormal.x)>.4 ? length(instanceMatrix[2].xyz) : length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz));
+          vBldId=floor(fract(sin(dot(instanceMatrix[3].xz,vec2(12.9898,78.233)))*43758.5453)*256.);
+          wp=instanceMatrix*wp;
+          wnMat=mat3(modelMatrix)*mat3(instanceMatrix);
         #endif
-      #endif
-    `)
-    shader.fragmentShader='uniform vec2 region;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
-      vec2 uvRect=region+.003+fract(vMapUv)*.494;
-      vec4 building=textureGrad(map,uvRect,dFdx(vMapUv)*.494,dFdy(vMapUv)*.494);
-      diffuseColor*=building;
-    `)
+        vBayUv=uv*max(vec2(1.),floor(fScale/uBaySize+.5));
+        vWPos=(modelMatrix*wp).xyz;
+        vWNorm=normalize(wnMat*objectNormal);
+      `)
+    shader.fragmentShader=`
+      uniform vec3 uSkyTint;
+      uniform vec3 uSunTint;
+      uniform float uNight;
+      uniform float uSnow;
+      uniform float uWet;
+      varying vec2 vBayUv;
+      varying float vBldId;
+      varying float vRelY;
+      varying vec3 vWPos;
+      varying vec3 vWNorm;
+      float fHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+      float fNoise(vec2 p){
+        vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+        return mix(mix(fHash(i),fHash(i+vec2(1.,0.)),f.x),mix(fHash(i+vec2(0.,1.)),fHash(i+vec2(1.,1.)),f.x),f.y);
+      }
+      float fBand(float x,float a,float b,float w){return smoothstep(a-w,a+w,x)*(1.-smoothstep(b-w,b+w,x));}
+    \n`+shader.fragmentShader
+      .replace('#include <color_fragment>',`
+        #include <color_fragment>
+        vec3 fN=normalize(vWNorm);
+        vec3 fV=normalize(cameraPosition-vWPos);
+        vec3 fEmit=vec3(0.);
+        float fGlassOut=0.;
+        if(fN.y>.72){
+          // Flat rooftop surface with subtle concrete variation and snow cover
+          float rn=fNoise(vWPos.xz*.14);
+          diffuseColor.rgb*=mix(.62,.78,rn);
+          if(uSnow>.01){
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.91,.95,.99),uSnow*(.72+.22*rn));
+          }
+        }else{
+          vec2 uvB=vBayUv;
+          vec2 deriv=fwidth(uvB);
+          float fuzz=max(deriv.x,deriv.y);
+          float near=1.-smoothstep(.11,.58,fuzz);
+          vec2 aa=clamp(.52*deriv,.004,.44);
+          vec2 cell=floor(uvB),f=fract(uvB);
+          float id=vBldId;
+          float scheme=fHash(vec2(id,57.));
+          float panel=fHash(vec2(id,floor(cell.x/3.)));
+          float suite=fHash(vec2(floor(cell.x/${isOffice?'4.':'2.'})+id*7.,cell.y));
+          float seed=fHash(cell+vec2(id*3.1,1.7));
+          float floorTint=fHash(vec2(id,cell.y));
+
+          // Concrete wall panels, joints, slab overhangs & subtle Korean apartment side accent bands
+          vec3 wall=diffuseColor.rgb;
+          float sideBand=step(.82,panel);
+          vec3 accent=mix(vec3(.62,.68,.74),vec3(.82,.72,.61),scheme);
+          wall*=mix(vec3(1.),accent,sideBand*.65);
+          float joint=1.-smoothstep(.006,.014+aa.x,min(f.x,1.-f.x));
+          float slab=1.-smoothstep(.011,.028+aa.y,min(f.y,1.-f.y));
+          wall*=1.-near*(.13*joint+.18*slab);
+          wall*=.95+.08*fNoise(vWPos.xz*.18+vWPos.y*.03);
+          wall*=mix(.74,1.,smoothstep(0.,.14,vRelY));
+
+          bool isStair=${isApt?'(panel<.16)':'false'};
+          float margin=${isOffice?'.032':'(isStair?.28:(.088))'};
+          float sill=${isOffice?'.055':'(isStair?.36:mix(.12,.26,step(.74,panel)))'};
+          float head=${isOffice?'.845':'.895'};
+          float glass=fBand(f.x,margin,1.-margin,aa.x)*fBand(f.y,sill,head,aa.y);
+          float target=(1.-2.*margin)*(head-sill);
+          vec2 q=(f-vec2(margin,sill))/max(vec2(.05),vec2(1.-margin*2.,head-sill));
+
+          // Anodized window mullions & spandrel banding
+          float rail=fBand(q.x,.488,.512,aa.x);
+          ${isApt?`
+          if(!isStair){
+            if(mod(cell.x,3.)<1.)rail=max(rail,fBand(q.x,.22,.246,aa.x));
+            rail=max(rail,.9*fBand(q.y,.30,.335,aa.y));
+          }
+          `:''}
+          ${isOffice?`
+          float banding=fBand(f.y,.855,.98,aa.y);
+          wall=mix(wall,wall*vec3(.48,.56,.64),.86*banding);
+          wall*=.84+.15*floorTint;
+          rail*=.25;
+          `:''}
+
+          vec3 reveal=wall;
+          float recess=fBand(f.x,margin-.026,1.-margin+.026,aa.x)*fBand(f.y,sill-.028,head+.03,aa.y);
+          reveal*=1.-.42*clamp(recess-glass,0.,1.)*near;
+          float glassF=mix(glass*(1.-.94*rail),target*.93,smoothstep(.24,.90,fuzz));
+          fGlassOut=glassF;
+
+          // 1-step raycast 3D interior room mapping (ceiling, side walls, curtains, blinds, furniture)
+          vec2 ray=-vec2(dot(fV,vec3(fN.z,0.,-fN.x)),fV.y)/max(.11,dot(fN,fV));
+          ray.x*=${isOffice?'1.85':'.88'};
+          vec2 hit=(step(vec2(0.),ray)-q)/(sign(ray+1e-6)*max(vec2(.001),abs(ray)));
+          float back=.45+.25*suite;
+          float toWall=max(0.,min(back,min(hit.x,hit.y)));
+          vec2 room=q+ray*toWall;
+          float ceiling=smoothstep(.91,1.,room.y);
+          float sideW=smoothstep(.40,.50,abs(room.x-.5));
+          float curtains=step(.62,suite)*smoothstep(.08,.42,abs(q.x-.5)+seed*.12);
+          float blind=fBand(q.y,.42+.56*seed,1.,aa.y)*step(.50,floorTint);
+          float slats=.5+.5*cos(68.*q.y);
+          float furn=fBand(room.x,.19,.71,.02)*(1.-smoothstep(.18,.23,room.y));
+          float rShadow=mix(1.,.66,sideW)*mix(1.,.78,furn)*(.68+.32*smoothstep(0.,.23,1.-q.y));
+
+          vec3 inner=mix(vec3(.13,.17,.22),vec3(.36,.35,.33),seed*.44);
+          inner*=mix(.82,1.16,floorTint)*mix(1.,rShadow,near);
+          inner=mix(inner,vec3(.55,.52,.47),near*curtains*.74);
+          inner=mix(inner,vec3(.44,.45,.44),near*blind*(.52+.22*slats*near));
+
+          // Sky + urban canyon Fresnel glass reflection
+          vec3 R=normalize(reflect(-fV,fN)+vec3(.018*(seed-.5),.016*(floorTint-.5),.004));
+          float upper=smoothstep(-.10,.30,R.y);
+          float canyon=step(R.y,.12*fNoise(vec2(floor(atan(R.z,R.x)*14.),id))-.02);
+          vec3 reflSky=mix(uSkyTint*.65,uSkyTint*1.12,upper);
+          reflSky=mix(reflSky,vec3(.20,.26,.32),canyon*.68);
+          float fres=pow(1.-clamp(dot(fN,fV),0.,1.),3.0);
+          float tinting=${isOffice?'.62':'.34'};
+          vec3 glazing=mix(inner,reflSky,clamp(tinting+.42*fres+.28*upper,0.,1.));
+          glazing*=.92+.12*panel;
+
+          vec3 anodised=mix(vec3(.35,.36,.38),vec3(.76,.74,.69),scheme);
+          reveal=mix(reveal,anodised,rail*glass*near);
+          wall=mix(reveal,glazing,glassF);
+          wall*=1.-near*.19*smoothstep(.75,.97,f.y);
+          diffuseColor.rgb=wall;
+
+          // Interior occupancy glow at dusk/night + sky/sun grazing sheen
+          float occ=smoothstep(${isOffice?'.76':'.84'},.995,suite)*(.55+.45*seed);
+          float glow=occ*(.32+.42*ceiling+.30*room.y)*uNight;
+          vec3 warmth=mix(vec3(1.,.64,.28),vec3(.84,.90,1.),smoothstep(.45,.95,seed));
+          float high=smoothstep(12.,85.,vWPos.y);
+          fEmit=glassF*(glazing*glazing*(.06+.12*high+.10*fres)*(1.-.5*uNight)+warmth*glow*1.65);
+        }
+      `)
+      .replace('#include <roughnessmap_fragment>',`
+        #include <roughnessmap_fragment>
+        roughnessFactor=mix(roughnessFactor,.16,fGlassOut);
+        if(uWet>.01&&fN.y<.72)roughnessFactor=mix(roughnessFactor,.32,uWet*.45);
+      `)
+      .replace('#include <emissivemap_fragment>',`
+        #include <emissivemap_fragment>
+        totalEmissiveRadiance+=fEmit;
+      `)
   }
   return kit.set(id,mat)
 }
@@ -243,11 +352,11 @@ export class Skyline{
     const spans=this.c.track.water
     if(!spans?.length)return false
     for(const [a,b] of spans){
-      const mid=(a+b)*.5, half=(b-a)*.46
+      const mid=(a+b)*.5, half=Math.max(200,(b-a-120)*.5)+12
       const f=this.c.frame(mid)
       const along=(x-f.x)*f.dx+(z-f.z)*f.dz
       const side=Math.abs((x-f.x)*(-f.dz)+(z-f.z)*f.dx)
-      if(Math.abs(along)<half&&side<1800)return true
+      if(Math.abs(along)<half&&side<2400)return true
     }
     return false
   }
@@ -257,14 +366,27 @@ export class Skyline{
     this.farKey=k
     this.horizon?.dispose()
     const b=this.horizon=new Batch(this.c,this.kit,'Seoul skyline')
+    const night=mode==='night'||mode==='dusk'
     for(const [x,y,w,l,azimuth,h,ground] of this.distant){
       if(h<24||(x-cx)**2+(y-cz)**2>4200**2)continue
+      if(this.inHanRiver(x,y))continue
+      const low=this.envelope.floor(x,y,w+1.5,l+1.5,azimuth*.001)
+      if(low>ground+1.5)continue
       const id=facade(this.kit,h>34?3:h>17?2:h>10?1:0,mode)
       const ink=(Math.imul(x,43271)^Math.imul(y,41293))>>>0
       const colors=[0xedeef1,0xcac1b5,0xe2d6c9,0xbcb8aa,0xbac2c5]
-      const bottom=Math.max(ground-4,this.envelope.floor(x,y,w,l,azimuth*.001))
+      const bottom=Math.max(ground-4,low)
       const high=ground+h
-      if(high>bottom+.18)b.block(id,x,(high+bottom)*.5,y,w,high-bottom,l,tint(colors[ink%colors.length],.72+(ink%250)*.001),-azimuth*.001)
+      const rot=-azimuth*.001
+      if(high>bottom+.18){
+        b.block(id,x,(high+bottom)*.5,y,w,high-bottom,l,tint(colors[ink%colors.length],.72+(ink%250)*.001),rot)
+        // 고층 원경 스카이라인 셋백 크라운 및 항공장애등
+        if(h>=52&&w>10&&l>10){
+          const crownH=Math.min(12,h*.14)
+          b.block(id,x,high+crownH*.5,y,w*.68,crownH,l*.68,tint(colors[(ink+1)%colors.length],.85),rot)
+          if(night)b.block('red',x,high+crownH+.7,y,1.4,1.2,1.4,0xff2820,rot)
+        }
+      }
     }
     this.scene.add(b.finish().group)
     this.horizon.group.traverse(o=>{o.castShadow=false;o.receiveShadow=false})
@@ -303,7 +425,7 @@ export class Skyline{
         this.landmarkMode=lmKey
       }
     }
-    this.corridor?.update(p.x,p.z,mode,surfaceVisible)
+    this.corridor?.update(p.x,p.z,mode,surfaceVisible,snow)
     if(this.horizon)this.horizon.group.visible=surfaceVisible
     if(this.landmarks)this.landmarks.group.visible=surfaceVisible
     const floorY=1.12
@@ -346,15 +468,27 @@ export class Skyline{
             b.block('base',x,bottom+2.1,y,w+.6,4.2,l+.6,0x3c434a,rot)
             b.block('base',x,bottom+4.3,y,w+.8,.28,l+.8,0x7d848a,rot)
           }
+          const facadeId=facade(this.kit,type,mode)
           if(top>bodyBottom+.2){
-            b.block(facade(this.kit,type,mode),x,(top+bodyBottom)*.5,y,w,top-bodyBottom,l,paint,rot)
+            b.block(facadeId,x,(top+bodyBottom)*.5,y,w,top-bodyBottom,l,paint,rot)
           }
-          b.block('base',x,top+.18,y,w+.35,.36,l+.35,0x7a7f84,rot)
-          if(h>=15&&w>6&&l>6){
-            const pw=Math.min(5.5,w*.34),pl=Math.min(5.5,l*.42),ph=1.6+(rng()*1.8)
-            b.block('base',x,top+.36+ph*.5,y,pw,ph,pl,0x8f9499,rot)
-            if(h>=32&&w>10&&l>10){
-              b.block('steel',x+pw*.25,top+.36+ph+.5,y,pw*.4,1.0,pl*.4,0x646a70,rot)
+          // 옥상 파라펫 테두리 및 고층 셋백/옥탑/항공장애등 디테일
+          b.block('base',x,top+.22,y,w+.38,.44,l+.38,0x7a7f84,rot)
+          const nightMode=mode==='night'||mode==='dusk'
+          if(h>=34&&w>11&&l>11){
+            const setH=Math.min(7.5,h*.14)
+            b.block(facadeId,x,top+.44+setH*.5,y,w*.72,setH,l*.72,tint(paint,1.06),rot)
+            b.block('base',x,top+.44+setH+.18,y,w*.75,.36,l*.75,0x6e757c,rot)
+            if(nightMode&&h>=44){
+              b.block('strip',x,top+.44+setH+.05,y,w*.74,.22,l*.74,0xffe8c2,rot)
+              b.block('red',x,top+.44+setH+.85,y,.9,.8,.9,0xff2820,rot)
+            }
+          }else if(h>=15&&w>6&&l>6){
+            const pw=Math.min(5.8,w*.36),pl=Math.min(5.8,l*.42),ph=1.8+(rng()*2.0)
+            b.block('base',x,top+.44+ph*.5,y,pw,ph,pl,0x8f9499,rot)
+            b.block('base',x,top+.44+ph+.12,y,pw+.3,.22,pl+.3,0x6b7178,rot)
+            if(w>10&&l>10){
+              b.block('steel',x+pw*.32,top+.44+.55,y-pl*.3,Math.min(2.4,w*.18),1.1,Math.min(2.4,l*.18),0x646a70,rot)
             }
           }
         }

@@ -3,8 +3,10 @@ import {icon,action,badge,escape,basis,$,all,prefs,identityNotice,operatorLabel,
 import {displayCode} from './identity.ts'
 import {isEnglish,lineName,modelName,stationName,tr} from './i18n.ts'
 import {type Simulation,type Phase,notchLabel} from './simulation.ts'
+import type {ForwardProfile,GradeType} from './grade.ts'
 import {clamp,jst,km} from './lines.ts'
 import {TIME_PRESETS,WEATHER_PRESETS} from './scene/timeofday.ts'
+import {BGM_LABELS,type BgmKey} from './soundtrack.ts'
 import {formatNpcPrompt,getNpcSpec,QUEST_ITEMS,STAMP_ICON_PATH,STAMP_STATIONS,type NpcSpec,type QuestProgressStore} from './npcs.ts'
 
 export const views:[CameraType,string,string,Icon][]=[
@@ -44,15 +46,86 @@ const gauge=`<svg class="speed-scale" viewBox="0 0 164 110" aria-hidden="true">
     return `<path d="M ${82+x*r} ${79+y*r} L${82+x*60} ${79+y*60}" stroke="${i%5===0?'#c0c9d1':'#758394'}" stroke-width="1.5"/>`
   }).join('')}
   </svg>`
+function formatGradePermille(g:number){
+  const rounded=Math.abs(g)<0.5?0:Math.round(g)
+  return (rounded>0?'+':'')+rounded+'‰'
+}
+function gradeTypeLabel(t:GradeType){
+  return t==='UPHILL'?'UPHILL':t==='DOWNHILL'?'DOWNHILL':'LEVEL'
+}
+function gradeStrokeColor(t:GradeType){
+  return t==='UPHILL'?'#ffb85c':t==='DOWNHILL'?'#66c7ff':'#7e97b0'
+}
+function renderForwardProfileSvg(profile:ForwardProfile){
+  const pts=profile.points
+  if(pts.length<2)return ''
+  const w=212,h=42,padL=10,padR=8,padT=11,padB=9
+  const plotW=w-padL-padR,plotH=h-padT-padB
+  let minY=0,maxY=0
+  for(const p of pts){
+    if(p.relElevation<minY)minY=p.relElevation
+    if(p.relElevation>maxY)maxY=p.relElevation
+  }
+  const span=Math.max(8,maxY-minY)
+  const mid=(maxY+minY)/2
+  const lo=mid-span*0.6,hi=mid+span*0.6
+  const sx=(offset:number)=>padL+(offset/profile.horizon)*plotW
+  const sy=(rel:number)=>padT+plotH*(1-(rel-lo)/(hi-lo))
+
+  // Zero-level reference line from current train altitude
+  const y0=sy(0).toFixed(1)
+  let segPaths=''
+  for(let i=0;i<pts.length-1;i++){
+    const a=pts[i],b=pts[i+1]
+    const col=gradeStrokeColor(b.type!=='LEVEL'?b.type:a.type)
+    segPaths+=`<line x1="${sx(a.offset).toFixed(1)}" y1="${sy(a.relElevation).toFixed(1)}" x2="${sx(b.offset).toFixed(1)}" y2="${sy(b.relElevation).toFixed(1)}" stroke="${col}" stroke-width="2" stroke-linecap="round"/>`
+  }
+  // Markers at grade change points (show up to 3 labels without overlap)
+  let markersSvg=''
+  let lastLabelX=-99
+  for(const m of profile.markers){
+    const mx=sx(m.offset)
+    const my=sy(m.relElevation)
+    const col=gradeStrokeColor(m.type)
+    markersSvg+=`<line x1="${mx.toFixed(1)}" y1="${padT-2}" x2="${mx.toFixed(1)}" y2="${h-padB+2}" stroke="${col}" stroke-opacity="0.35" stroke-dasharray="2 2" stroke-width="1"/>`
+    markersSvg+=`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="2.2" fill="${col}"/>`
+    if(mx-lastLabelX>=34&&mx<w-16){
+      const lbl=formatGradePermille(m.gradientPermille)
+      const ly=my>h*0.5?Math.max(9,my-6):Math.min(h-2,my+10)
+      markersSvg+=`<text x="${mx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" fill="${col}" font-size="8.5" font-weight="700">${lbl}</text>`
+      lastLabelX=mx
+    }
+  }
+  return `<line x1="${padL}" y1="${y0}" x2="${w-padR}" y2="${y0}" stroke="#ffffff1f" stroke-dasharray="2 3" stroke-width="1"/>`+
+    segPaths+markersSvg+
+    `<circle cx="${padL}" cy="${y0}" r="3.4" fill="#0d141d" stroke="#58e0a8" stroke-width="2"/>`
+}
+function gradeCardHTML(){
+  return `<div id="grade-card" class="grade-card glass" data-grade="level">
+      <div class="grade-head">
+        <span class="grade-title">GRADE</span>
+        <span id="grade-reliability" class="grade-rel">EST</span>
+      </div>
+      <div class="grade-main">
+        <strong id="grade-value">0‰</strong>
+        <span id="grade-dir">LEVEL</span>
+      </div>
+      <div id="grade-next" class="grade-next"></div>
+      <div class="grade-profile-wrap">
+        <svg id="grade-profile-svg" class="grade-profile-svg" viewBox="0 0 212 42" role="img" aria-label="${tr('전방 선로 구배 프로파일','Forward track grade profile')}"></svg>
+        <div class="grade-axis"><span>0</span><span>600m</span><span>1.2km</span></div>
+      </div>
+    </div>`
+}
 function gaugeHTML(){
-  return `<div class="speedo glass">
+  return `<div class="drive-left">${gradeCardHTML()}<div class="speedo glass">
       <div class="dial">${gauge}<div><strong id="kmh">0</strong><small>km/h</small></div></div>
       <div class="drive-metrics">
         <div class="speed-limit" title="${tr('제한 속도 (km/h)','Speed limit (km/h)')}"><span id="limit">80</span></div>
         <div class="notch"><b id="notch">N</b><span id="brake-kind">${tr('타력','Coast')}</span></div>
       </div>
       <div id="guidance"><span>${tr('권장','Target')} <b id="ideal"></b> km/h</span><span id="braking" title="${tr('제동 거리','Braking distance')}"></span></div>
-    </div>`
+    </div></div>`
 }
 export class Hud {
   root:HTMLElement
@@ -66,6 +139,8 @@ export class Hud {
   private activeDialogNpc:NpcSpec|null=null
   private lastQuestSig=''
   private lastNpcPrompt=''
+  private lastBgmSig=''
+  private lastProfilePos=-9999
   private stamp=0
   hidden=false
   constructor(game:HTMLElement,sim:Simulation,start:number){
@@ -87,6 +162,8 @@ export class Hud {
     const game=this.root
     const scoreVisible=$('#leg-score',game)?.hidden===false
     this.text.clear()
+    this.lastBgmSig=''
+    this.lastProfilePos=-9999
     // Closed menus are rendered on demand. Discard labels from the last visit.
     for(const layer of all('#pause-layer[hidden],#route-layer[hidden]',game))layer.replaceChildren()
     $('#view',game).setAttribute('aria-label',tr('서울 지하철 2호선 3D 시뮬레이터','Seoul Line 2 3D subway simulator'))
@@ -132,6 +209,15 @@ export class Hud {
                 ${icon('ChevronDown',14)}
               </button>
               <div id="quest-drawer" class="quest-drawer" hidden></div>
+            </div>
+            <div id="bgm-widget" class="bgm-widget glass" aria-label="${tr('배경음악','Background music')}">
+              <span class="bgm-ico">${icon('Music',14)}</span>
+              <span id="bgm-title" class="bgm-title">${tr('배경음악','BGM')}</span>
+              <div class="bgm-ctrls">
+                <button type="button" class="ib" data-act="bgm-prev" title="${tr('이전 곡','Previous track')}" aria-label="${tr('이전 곡','Previous track')}">${icon('ChevronLeft',15)}</button>
+                <button type="button" class="ib" id="bgm-toggle" data-act="bgm-toggle" title="${tr('배경음악 재생/일시정지','Play/Pause BGM')}" aria-label="${tr('배경음악 재생/일시정지','Play/Pause BGM')}">${icon('Play',14)}</button>
+                <button type="button" class="ib" data-act="bgm-next" title="${tr('다음 곡','Next track')}" aria-label="${tr('다음 곡','Next track')}">${icon('ChevronRight',15)}</button>
+              </div>
             </div>
           </div>
         </div>
@@ -408,6 +494,27 @@ export class Hud {
     box.hidden=false
   }
   get dialogNpc(){return this.activeDialogNpc}
+  updateBgm(track:BgmKey|null,playing:boolean,enabled:boolean){
+    const sig=`${track ?? ''}:${playing?1:0}:${enabled?1:0}`
+    if(sig===this.lastBgmSig)return
+    this.lastBgmSig=sig
+    const wrap=this.root.querySelector<HTMLElement>('#bgm-widget')
+    if(!wrap)return
+    const active=enabled&&playing
+    wrap.classList.toggle('playing',active)
+    wrap.classList.toggle('muted',!enabled)
+    const titleEl=this.root.querySelector<HTMLElement>('#bgm-title')
+    if(titleEl){
+      const label=track?tr(BGM_LABELS[track][0],BGM_LABELS[track][1]):tr('배경음악','BGM')
+      titleEl.textContent=enabled?label:tr('BGM 꺼짐','BGM Off')
+      titleEl.title=label
+    }
+    const btn=this.root.querySelector<HTMLButtonElement>('#bgm-toggle')
+    if(btn){
+      btn.innerHTML=icon(enabled?'Pause':'Play',14)
+      btn.setAttribute('aria-pressed',String(enabled))
+    }
+  }
   toggle(){
     this.hidden=!this.hidden
     $('#heads-up').hidden=this.hidden
@@ -451,6 +558,23 @@ export class Hud {
     this.root.dataset.ctrl=sim.notch<0?'brake':sim.notch>0?'power':'coast'
     this.put('ideal',String(Math.round(sim.reference)))
     this.put('braking',tr('제동거리','Braking')+' '+Math.round(sim.brakingDistance)+' m')
+    const gs=sim.gradeSample
+    const gradeCard=this.root.querySelector<HTMLElement>('#grade-card')
+    if(gradeCard){
+      gradeCard.dataset.grade=gs.type.toLowerCase()
+      this.put('grade-value',formatGradePermille(gs.gradientPermille))
+      this.put('grade-dir',gradeTypeLabel(gs.type))
+      this.put('grade-reliability',gs.reliability==='VERIFIED'?tr('실측','VER'):tr('추정','EST'))
+      const nextText=gs.nextChange
+        ?tr('다음 변화 · ','Next · ')+km(gs.nextChange.distance)+' → '+formatGradePermille(gs.nextChange.gradientPermille)+' '+gradeTypeLabel(gs.nextChange.type)
+        :tr('전방 3km 구간 변화 없음','No grade change within 3 km')
+      this.put('grade-next',nextText)
+      if(Math.abs(sim.position-this.lastProfilePos)>=10){
+        this.lastProfilePos=sim.position
+        const svg=this.root.querySelector<SVGElement>('#grade-profile-svg')
+        if(svg)svg.innerHTML=renderForwardProfileSvg(sim.course.forwardGradeProfile(sim.position,1200,48))
+      }
+    }
     this.put('time-rate',rate+'×')
     this.put('watch',jst(this.clock+sim.elapsed*1000))
     const tp=TIME_PRESETS.find(p=>p.id===prefs.light)??TIME_PRESETS[0]

@@ -49,11 +49,45 @@ const post=`
 uniform sampler2D frame;
 uniform sampler2D halo;
 uniform sampler2D occlusionMap;
+uniform sampler2D zMap;
 uniform vec2 px;
+uniform vec2 planes;
 uniform float exposure;
 uniform float fx;
+uniform float uTunnel;
+uniform float uSpeed;
+uniform float uCab;
+uniform float uWet;
+uniform float uRainTime;
+uniform float uWiperAngle;
+uniform float uWiperActive;
 varying vec2 vUv;
 float h(vec2 p){return fract(52.982*(fract(dot(p,vec2(.06711056,.00583715)))));}
+float hash21(vec2 p){
+  vec3 t=fract(p.xyx*vec3(.1031,.1030,.0973));
+  t+=dot(t,t.yzx+31.33);
+  return fract((t.x+t.y)*t.z);
+}
+// Procedural organic glass raindrop beads with subtle gravity drift & lensing normal
+vec3 glassBead(vec2 p,float scale,float t){
+  vec2 a=p*scale;
+  vec2 grid=floor(a);
+  vec2 f=fract(a)-.5;
+  vec2 rng=vec2(hash21(grid+.13),hash21(grid*1.411+2.81));
+  // Organic jitter within cell + gentle gravity wobble
+  f+=(rng-.5)*.64;
+  f.y+=.08*sin(4.1*rng.x+t*.65);
+  f.x+=.035*cos(3.3*rng.y+t*.45);
+  f.y*=.86;
+  float radius=mix(.020,.118,pow(hash21(grid+3.47),2.15));
+  float d=length(f)/radius;
+  float mask=(1.-smoothstep(.70,1.04,d))*smoothstep(.48,.68,rng.x);
+  return vec3(f*mask/max(radius,.001),mask);
+}
+float linearZ(vec2 p){
+  float v=textureLod(zMap,p,0.).x;
+  return planes.x*planes.y/(planes.y-v*(planes.y-planes.x));
+}
 // Only average contact light, never the underlying colours. Depth in
 // the green channel keeps thin poles and straps clear of the background.
 float filterAO(vec2 tc){
@@ -79,12 +113,79 @@ vec3 curve(vec3 x){
 void main(){
   vec2 tc=vUv;
   vec2 v=(tc-.5);
+  float rawDepth=linearZ(tc);
+  // GPU refractive windshield raindrops in cab view (depth > 1.85 cleanly excludes dashboard & cab pillars)
+  vec3 rainDrop=vec3(0.);
+  if(uCab>.5&&uWet>.005&&rawDepth>1.85){
+    float aspect=px.y/max(px.x,.00001);
+    vec2 sp=vec2((tc.x-.5)*aspect,tc.y-.5);
+    float glassFade=smoothstep(1.85,2.4,rawDepth)*smoothstep(.02,.08,tc.y)*smoothstep(.98,.92,tc.y);
+    // Compute wiped-clear factor for dual front wipers anchored near lower windshield
+    float clearFactor=0.;
+    if(uWiperActive>.05){
+      for(int w=0;w<2;w++){
+        float anchorX=w==0?-.32:.32;
+        vec2 loc=sp-vec2(anchorX,-.48);
+        float r=length(loc);
+        float ang=atan(loc.x,max(.001,loc.y));
+        float inBand=(1.-smoothstep(.76,.82,r))*smoothstep(.08,.14,r)*smoothstep(-.86,-.78,ang)*(1.-smoothstep(.54,.62,ang));
+        // Softly cleared trail around and behind the sweeping wiper blade
+        float bladeDist=abs(ang-uWiperAngle);
+        float freshClear=1.-smoothstep(.04,.58,bladeDist);
+        clearFactor=max(clearFactor,inBand*(.52+.42*freshClear)*uWiperActive);
+      }
+    }
+    float dropAmt=uWet*glassFade*(1.-.88*clearFactor);
+    if(dropAmt>.005){
+      // Slow downward gravity creep mixed with subtle speed-driven upward/outward drift
+      float driftY=uRainTime*(.022-.0018*min(uSpeed,18.));
+      vec2 sp1=sp+vec2(0.,driftY);
+      vec2 sp2=sp+vec2(2.71,driftY*.55+1.37);
+      rainDrop=glassBead(sp1,16.5,uRainTime)+glassBead(sp2,34.0,uRainTime*.82)*.58;
+      rainDrop*=dropAmt;
+      vec2 refracted=clamp(tc+rainDrop.xy*vec2(.011,.017),.002,.998);
+      if(linearZ(refracted)>1.65)tc=refracted;
+    }
+  }
+  float depth=linearZ(tc);
   vec3 hdr=texture2D(frame,tc).rgb;
+  // Subtle radial speed blur at outer viewport edges (masked off near cab interior)
+  float speedAmt=smoothstep(9.,26.,uSpeed)*smoothstep(1.8,5.5,depth);
+  float edgeMask=smoothstep(.36,.78,length(v))*speedAmt;
+  if(edgeMask>.005){
+    vec2 stepV=v*edgeMask*.014;
+    hdr=(hdr
+      +texture2D(frame,clamp(tc-stepV,.002,.998)).rgb
+      +texture2D(frame,clamp(tc-stepV*2.,.002,.998)).rgb
+      +texture2D(frame,clamp(tc-stepV*3.,.002,.998)).rgb)*.25;
+  }
   vec3 glow=texture2D(halo,tc).rgb;
   float ao=fx>.5?filterAO(tc):1.;
   hdr=hdr*ao+glow*.201;
+  // Volumetric headlight cone scattering in tunnels (depth-bounded single scattering)
+  if(uTunnel>.005){
+    float reach=max(0.,depth-1.4);
+    float scatter=1.-exp(-reach*.046);
+    vec2 cone=(tc-vec2(.5,.43))*vec2(1.25,1.95);
+    float beam=exp(-dot(cone,cone)*4.8);
+    float wide=exp(-dot(cone,cone)*1.15)*.26;
+    hdr+=vec3(.96,.93,.85)*(beam*.14+wide*.08)*scatter*uTunnel;
+  }
+  // Subtle laminated windshield ghost reflection in cab inside tunnels/night
+  if(uCab>.5&&uTunnel>.1&&depth>2.5){
+    float glassMask=smoothstep(.56,.22,tc.y)*smoothstep(.02,.18,tc.y)*smoothstep(.48,.2,abs(v.x));
+    vec2 reflUv=vec2(tc.x,clamp(.38-tc.y*.42,.02,.4));
+    vec3 dash=texture2D(frame,reflUv).rgb;
+    hdr+=dash*glassMask*uTunnel*.045;
+  }
   hdr*=exposure*(1.04-.76*dot(v,v));
   hdr*=vec3(1.,1.008,1.025);
+  // Subtle optical shading & warm/sky specular glint on refractive windshield beads
+  if(rainDrop.z>.005){
+    hdr*=1.-.18*rainDrop.z+.12*rainDrop.y;
+    float spec=pow(clamp(dot(normalize(vec3(rainDrop.xy,.45)),normalize(vec3(.55,-.75,.38))),0.,1.),6.);
+    hdr+=vec3(.92,.96,1.)*spec*rainDrop.z*.45;
+  }
   vec3 c=curve(hdr);
   float l=dot(c,vec3(.2126,.7152,.0722));
   c=mix(vec3(l),c,1.048);
@@ -149,6 +250,13 @@ export class Film {
   private hdr:boolean
   private high=true
   exposure=.8
+  tunnel=0
+  speed=0
+  cab=0
+  wet=0
+  rainTime=0
+  wiperAngle=-0.18
+  wiperActive=0
   get colorSpace(){return this.hdr?'HDR':'SDR'}
   constructor(renderer:T.WebGLRenderer){
     this.renderer=renderer
@@ -164,7 +272,10 @@ export class Film {
     }})
     this.result=new T.ShaderMaterial({vertexShader,fragmentShader:post,depthTest:false,depthWrite:false,uniforms:{
       frame:{value:this.main.texture},halo:{value:this.a.texture},occlusionMap:{value:this.ao.texture},
-      exposure:{value:1},fx:{value:1},px:{value:new T.Vector2()}
+      zMap:{value:this.main.depthTexture},planes:{value:new T.Vector2(.1,2000)},
+      exposure:{value:1},fx:{value:1},px:{value:new T.Vector2()},
+      uTunnel:{value:0},uSpeed:{value:0},uCab:{value:0},
+      uWet:{value:0},uRainTime:{value:0},uWiperAngle:{value:-0.18},uWiperActive:{value:0},
     }})
     this.glow=new T.ShaderMaterial({vertexShader,fragmentShader:bright,depthTest:false,depthWrite:false,uniforms:{
       inputFrame:{value:this.main.texture},pixel:{value:new T.Vector2()}
@@ -244,6 +355,14 @@ export class Film {
       this.quad.material=this.contact;this.quad.render(r)
     }
     v.exposure.value=this.exposure;v.fx.value=Number(this.high)
+    v.planes.value.set(camera.near,camera.far)
+    v.uTunnel.value=this.tunnel
+    v.uSpeed.value=this.speed
+    v.uCab.value=this.cab
+    v.uWet.value=this.wet
+    v.uRainTime.value=this.rainTime
+    v.uWiperAngle.value=this.wiperAngle
+    v.uWiperActive.value=this.wiperActive
     r.setRenderTarget(null)
     this.quad.material=this.result;this.quad.render(r)
   }
