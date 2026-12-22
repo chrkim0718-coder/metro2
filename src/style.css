@@ -137,6 +137,19 @@ kbd{display:inline-flex;align-items:center;justify-content:center;min-width:23px
 #map-key span{display:flex;gap:6px;align-items:center}
 .tri{display:inline-block;width:14px;height:13px;background:#d8e1ec;clip-path:polygon(0 0,100% 50%,0 100%,19% 50%);position:relative}
 .tri:not(.live):before{content:"";position:absolute;background:#121a24;inset:3px;clip-path:inherit}
+.exit-dot{display:inline-grid;place-items:center;min-width:15px;height:15px;padding:0 3px;border-radius:3px;background:#162d36;border:1px solid #deba69;color:#ffe39a;font:700 9.5px/1 "Inter Variable",sans-serif}
+#my-train-btn{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 7px;border-radius:999px;background:#0e2530e0;border:1px solid #4be3df66;color:#9ff8ff;font-size:11px;font-weight:700;box-shadow:0 2px 10px #0006}
+#my-train-btn:hover{background:#163848;color:#fff}
+#my-train-btn i{display:inline-block;width:14px;height:14px;border-radius:50%;background:#3ddede;position:relative;transition:transform .12s linear}
+#my-train-btn i:after{content:"";position:absolute;inset:3px;background:#0a2230;clip-path:polygon(50% 0,100% 90%,50% 68%,0 90%)}
+#my-train-btn.away{border-color:#ffca62aa;color:#ffe39a;background:#261f0ee8}
+#my-train-btn.away i{background:#ffce69}
+.station-meta-strip{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:-4px 0 12px;padding:7px 9px;border-radius:9px;background:#0c141d99;border:1px solid #9ab1c61e;font-size:11px;color:#b2c0cf}
+.meta-fact{font-weight:580;color:#c7d4e2;white-space:nowrap}
+.meta-transfers{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.transfer-chip{display:inline-flex;align-items:center;padding:1.5px 6px;border-radius:5px;font-size:10px;font-weight:720;line-height:1.35;color:#fff;background:var(--tc,#00A84D);box-shadow:inset 0 0 0 1px #ffffff24;white-space:nowrap}
+.inspect-btn{margin-left:auto;display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:6px;background:#1a2b38;border:1px solid #7aa6c438;color:#d6e9f7;font-size:10.5px;font-weight:620;white-space:nowrap}
+.inspect-btn:hover{background:#253d4e;color:#fff;border-color:#9fc9e666}
 #loading{position:absolute;z-index:100;inset:0;display:grid;place-items:center;backdrop-filter:blur(12px);background:#081019d9}
 .loader{display:flex;align-items:center;flex-direction:column;gap:13px}
 .loader strong{font-size:20px;font-weight:700;letter-spacing:.03em;margin-top:10px}

@@ -35,8 +35,10 @@ function car(code:string, series:string, number:string, count:number, length:num
   fleet[code]={code,series,number,count,length,width,height,floor,gauge,wire,doors,doorWidth,body,band,accent,seat,back,deck,grip}
 }
 
-// 서울교통공사 2000호대 VVVF 전동차 (2호선 본선 10량 편성)
+// 서울교통공사 2000호대 VVVF 전동차 (본선 10량 / 성수지선 4량 / 신정지선 6량)
 car('L2','2000','2014',10,20,3.12,3.75,1.15,1.435,4,1.30,silver,0x00a84d,0x0d5c33,0x2c6e49,0x3d8b5f,0x5a6268,0xe8ecef)
+car('L2S','2000','2056',4,20,3.12,3.75,1.15,1.435,4,1.30,silver,0x00a84d,0x0d5c33,0x2c6e49,0x3d8b5f,0x5a6268,0xe8ecef)
+car('L2J','2000','2045',6,20,3.12,3.75,1.15,1.435,4,1.30,silver,0x00a84d,0x0d5c33,0x2c6e49,0x3d8b5f,0x5a6268,0xe8ecef)
 
 export function getTrainSpec(code:string):TrainSpec {
   const spec=fleet[code]

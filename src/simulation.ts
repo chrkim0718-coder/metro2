@@ -5,7 +5,10 @@ import {gradeAcceleration, type GradeSample} from './grade.ts'
 export type Phase='open'|'closing'|'closed'|'driving'|'stopped'|'opening'|'missed'|'end'
 export type Mode='ride'|'drive'
 export type EventName='close'|'lock'|'unlock'|'opened'|'depart'|'arrival'|'brake'|'miss'|'approach'|'change'|'headway'
-export type Result={name:string;error:number;corrected:boolean;time:number;maxSpeed:number;score:number;automatic:boolean}
+export type Result={
+  name:string;error:number;corrected:boolean;time:number;maxSpeed:number;score:number;automatic:boolean
+  precisionScore:number;comfortScore:number;punctualityScore:number;scheduleDelta:number;streak:number;streakBonus:number
+}
 export const notchLabel=(n:number)=>n===-9?'비상':n<0?'B'+(-n):n>0?'P'+n:'N'
 export const smooth=(t:number)=>.5-.5*Math.cos(clamp(t,0,1)*Math.PI)
 export const arrivalWindow=1.25
@@ -35,6 +38,11 @@ export class Simulation {
   overLimit=false
   distanceTravelled=0
   lastError=0
+  streak=0
+  private comfortPenalty=0
+  private prevAccel=0
+  private emergencyUsed=false
+  private scheduledArrivals=new Map<number,number>()
   private announcer=false
   private legTime=0
   private maximum=0
@@ -63,6 +71,16 @@ export class Simulation {
       (st.index===start||st.index===this.final.index||!indices.length||indices.includes(st.i)))
     this.current=this.calls[0];this.target=this.calls[1]
     this.position=this.current.d
+    // Build realistic per-station timetable arrival schedule (in elapsed seconds)
+    let sched=0
+    this.scheduledArrivals.set(this.calls[0].index,0)
+    for(let i=1;i<this.calls.length;i++){
+      const legDist=Math.abs(this.calls[i].d-this.calls[i-1].d)
+      const dwellPad=i===1?9:15
+      const runSec=Math.max(38,Math.round(legDist/14.5+22))
+      sched+=dwellPad+runSec
+      this.scheduledArrivals.set(this.calls[i].index,sched)
+    }
     this.notch=mode==='ride'?-4:0
     this.manual=mode==='drive'
     if(train&&train.to!==null){
@@ -81,6 +99,19 @@ export class Simulation {
   get score(){return this.results.length?Math.round(this.results.reduce((a,b)=>a+b.score,0)/this.results.length):0}
   get destination(){return this.final.stop.name}
   get progress(){return clamp((this.position-this.current.d)/(this.target.d-this.current.d||1),0,1)}
+  get comfort(){return Math.max(0,Math.round(100-this.comfortPenalty))}
+  get targetScheduledSec(){return this.scheduledArrivals.get(this.target.index)??0}
+  get currentScheduledSec(){return this.scheduledArrivals.get(this.current.index)??0}
+  /** Signed seconds relative to schedule at the active reference stop (+ = late, - = early). */
+  get scheduleDelta(){
+    if(this.stopped){
+      const sched=this.currentScheduledSec
+      return sched>0?Math.round(this.elapsed-sched):0
+    }
+    const prevS=this.currentScheduledSec,nextS=this.targetScheduledSec
+    const expected=mix(prevS,nextS,this.progress)
+    return Math.round(this.elapsed-expected)
+  }
   get gradePermille(){return this.course.gradePermille(this.position)}
   get gradeSample():GradeSample{return this.course.gradeSample(this.position)}
   get brakingDistance(){
@@ -119,6 +150,7 @@ export class Simulation {
     this.target=this.nextStop()
     this.setStage('driving');this.events('depart')
     this.corrected=false;this.sped=0;this.maximum=0
+    this.comfortPenalty=0;this.prevAccel=0;this.emergencyUsed=false
     this.announcer=false;this.legTime=this.elapsed;this.manual=this.mode==='drive'
   }
   switchMode(){
@@ -133,7 +165,10 @@ export class Simulation {
   setNotch(n:number){
     if(this.mode==='ride'||(this.phase!=='closed'&&this.phase!=='driving'))return
     this.notch=clamp(Math.round(n),-9,5)
-    if(this.notch===-9)this.events('brake')
+    if(this.notch===-9){
+      if(!this.emergencyUsed){this.emergencyUsed=true;this.comfortPenalty+=15}
+      this.events('brake')
+    }
     if(this.phase==='closed'&&this.notch>0)this.depart()
   }
   useDoor(){
@@ -152,10 +187,28 @@ export class Simulation {
   }
   private arrive(){
     this.lastError=this.position-this.target.d
-    this.results.push({name:this.target.stop.name,error:this.lastError,corrected:this.corrected,
+    const precisionScore=Math.max(0,Math.round(100-38*Math.abs(this.lastError)))
+    const comfortScore=this.comfort
+    const schedSec=this.targetScheduledSec
+    const scheduleDelta=schedSec>0?Math.round(this.elapsed-schedSec):0
+    const absLate=Math.max(0,Math.abs(scheduleDelta)-3)
+    const punctualityScore=Math.max(0,Math.round(100-absLate*3))
+    let streakBonus=0
+    if(!this.corrected&&this.manual&&Math.abs(this.lastError)<=0.30){
+      this.streak++
+      streakBonus=Math.min(5,(this.streak-1)*2)
+    }else if(this.manual){
+      this.streak=0
+    }
+    const rawWeighted=precisionScore*0.40+comfortScore*0.30+punctualityScore*0.30
+    const penalty=Math.min(35,this.sped*2.5)+(this.emergencyUsed?12:0)
+    const totalScore=this.corrected?0:clamp(Math.round(rawWeighted-penalty+streakBonus),0,100)
+    this.results.push({
+      name:this.target.stop.name,error:this.lastError,corrected:this.corrected,
       time:this.elapsed-this.legTime,maxSpeed:this.maximum,automatic:!this.manual,
-      score:this.corrected?0:Math.max(0,Math.round(100-35*Math.abs(this.lastError)-Math.min(40,this.sped*2)))})
-    this.speed=0;this.accel=0;this.notch=0;this.position=this.target.d
+      score:totalScore,precisionScore,comfortScore,punctualityScore,scheduleDelta,streak:this.streak,streakBonus
+    })
+    this.speed=0;this.accel=0;this.prevAccel=0;this.notch=0;this.position=this.target.d
     this.current=this.target;this.target=this.nextStop()
     this.autoBraking=false;this.overLimit=false
     this.setStage('stopped');this.events('arrival')
@@ -261,6 +314,14 @@ export class Simulation {
     const jerk=auto?2.3:this.notch===-9?6:2.9
     if((auto||this.driverAssist)&&approach&&dist<12) this.accel=a
     else this.accel+=clamp(a-this.accel,-jerk*dt,jerk*dt)
+    // Track passenger ride comfort (excessive acceleration and abrupt jerk)
+    if(v>0.2){
+      const absA=Math.abs(this.accel)
+      if(absA>0.92)this.comfortPenalty+=(absA-0.92)*16*dt
+      const instantJerk=Math.abs(this.accel-this.prevAccel)/Math.max(dt,1e-4)
+      if(instantJerk>1.45)this.comfortPenalty+=(instantJerk-1.45)*3.2*dt
+    }
+    this.prevAccel=this.accel
     if(v<.005&&this.notch<=0&&!auto&&this.accel<0)this.accel=0
     this.speed=clamp(v+this.accel*dt,0,(line.max+5)/3.6)
     if(!auto&&this.notch<=0&&v<.005&&this.accel<=0)this.speed=0

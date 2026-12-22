@@ -11,6 +11,8 @@
     "test:live": "node scripts/live/check.mjs",
     "build": "tsc --noEmit && node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
+    "test:seoul": "node --test tests/*.test.mjs",
+    "test:legacy": "node --test tests/legacy-tokyo/*.test.mjs",
     "start": "node scripts/preview.mjs"
   },
   "dependencies": {

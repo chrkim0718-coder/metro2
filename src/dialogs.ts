@@ -1,10 +1,11 @@
-import {branches,routeName,jp,jst,terminal,type Network,type Journey,type Vehicle,type Feed,type Dir} from './lines.ts'
+import {branches,isLoopLine,routeName,jp,jst,terminal,type Network,type Journey,type Vehicle,type Feed,type Dir} from './lines.ts'
 import {icon,$,action,badge,escape,dataBadge,rowText,jstatus,prefs,operatorLabel,type Preferences} from './ui.ts'
 import {displayLine,displayCode} from './identity.ts'
 import {tr,isEnglish,stationName,modelName,serviceType,statusMessage} from './i18n.ts'
 import {TIME_PRESETS,WEATHER_PRESETS} from './scene/timeofday.ts'
 import {CROWD_PRESETS} from './passengers/PassengerConfig.ts'
 import type {PassengerStats} from './passengers/PassengerManager.ts'
+import {getStationMeta,koreanInitials,levelLabel,TRANSFER_COLORS,transferLabel,transferShort} from './station-meta.ts'
 
 const d=$<HTMLDialogElement>
 export function modal(title:string,body:string,kind='',focus=true){
@@ -17,9 +18,15 @@ export function modal(title:string,body:string,kind='',focus=true){
   if(focus) $('button',el)?.focus({preventScroll:true})
 }
 export function lineList(net:Network,codes=branches,sel='',extra=false){
+  const subtitles:Record<string,[string,string]>={
+    L2:['을지로순환선 (43개 역 · 48.1 km · 10량)','Circle Line (43 stations · 48.1 km · 10 cars)'],
+    L2S:['성수~신설동 (5개 역 · 5.4 km · 4량)','Seongsu–Sinseol-dong (5 stations · 5.4 km · 4 cars)'],
+    L2J:['신도림~까치산 (5개 역 · 6.0 km · 6량)','Sindorim–Kkachisan (5 stations · 6.0 km · 6 cars)']
+  }
   const block=(display:string[])=>display.map(code=>{
     const l=net[code],label=displayLine(code)
-    const subtitle=extra?tr(label.en,label.name):tr('을지로순환선 (43개 역 · 48.1 km)','Circle Line (43 stations · 48.1 km)')
+    const sub=subtitles[code]??['2호선','Line 2']
+    const subtitle=extra?tr(label.en,label.name):tr(sub[0],sub[1])
     return `<button class="list-row" data-line="${code}">${badge(l,l.code)}
     <span class="value"><strong>${routeName(l)}</strong><small>${subtitle}</small></span>
     <span class="sub">${modelName(l)}</span>${code===sel?icon('Check',18):icon('ChevronRight',15)}</button>`
@@ -34,10 +41,16 @@ export function stationRows(net:Network,code:string,indices:number[],current=-1)
   const l=net[code]
   return indices.map(i=>{
     const st=l.stops[i]
-    const loopEnd=i===l.stops.length-1?`<em>${tr('순환 종점','Loop end')}</em>`:''
+    const loopEnd=isLoopLine(code)&&i===l.stops.length-1?`<em>${tr('순환 종점','Loop end')}</em>`:''
+    const meta=getStationMeta(st.code)
+    const chips=meta?.transfers.length?meta.transfers.map(t=>{
+      const color=TRANSFER_COLORS[t]||'#00A84D'
+      return `<span class="transfer-chip" style="--tc:${color}" title="${escape(transferLabel(t,isEnglish()))}">${escape(transferShort(t))}</span>`
+    }).join(''):''
+    const sub=meta?`${tr(st.en,st.name)} · ${levelLabel(meta.level,isEnglish())}`:tr(st.en,st.name)
     return `<button class="list-row station ${i===current?'here':''}" data-stop="${code},${i}">
-    ${badge(l,st.code,'num')}<span class="value"><strong>${stationName(st)}${loopEnd}</strong><small lang="${tr('en','ko')}">${tr(st.en,st.name)}</small></span>
-    <span class="transfers"></span>
+    ${badge(l,st.code,'num')}<span class="value"><strong>${stationName(st)}${loopEnd}</strong><small lang="${tr('en','ko')}">${escape(sub)}</small></span>
+    <span class="transfers">${chips}</span>
     ${i===current?icon('Check',18):icon('ChevronRight',15)}</button>`
   }).join('')
 }
@@ -47,29 +60,28 @@ function searchKey(value:string){
 }
 export function search(net:Network,_active:Journey){
   const title=tr('역 검색','Search stations')
-  const hint=tr('예: 시청, 강남, 홍대입구, 201','e.g. City Hall, Gangnam, 201')
+  const hint=tr('역명 · 초성(ㄱㄴ) · 역 번호(201)','Station, initials, or code (201)')
   modal(title,`<div class="searchbox">${icon('Search',19)}<input id="query" type="search" autocomplete="off" spellcheck="false" placeholder="${hint}" aria-label="${title}"></div><div id="matches"></div>`,'search',false)
   const field=$<HTMLInputElement>('#query')
   const list=$('#matches')
   function results(){
-    const q=searchKey(field.value)
+    const raw=field.value.trim()
+    const q=searchKey(raw).replace(/(.)역$/,'$1')
     if(!q){
       // 주요 역: 시청(0), 성수(10), 잠실(15), 강남(21), 사당(25), 신도림(33), 당산(36), 합정(37), 홍대입구(38)
       list.innerHTML=`<h3>${tr('주요 역','Major stations')}</h3>${[0,10,15,21,25,33,36,37,38].map(i=>stationRows(net,'L2',[i])).join('')}`
       return
     }
-    const full:string[]=[],partial:string[]=[]
+    const ranked:[number,string][]=[];
     for(const line of Object.values(net))line.stops.forEach((st,i)=>{
-      if(i===line.stops.length-1)return
-      const keys=[st.name,st.en,st.code,displayCode(st.code)].map(searchKey)
-      const exact=keys.includes(q)||keys[0]+'역'===q||keys[1]+'station'===q
-      if(exact||keys.some(k=>k.includes(q))||(keys[0]+'역').includes(q)){
-        const group=exact?full:partial
-        group.push(stationRows(net,line.code,[i]))
-      }
+      if(isLoopLine(line.code)&&i===line.stops.length-1)return
+      const keys=[st.name,st.en,st.code,displayCode(st.code),koreanInitials(st.name)].map(searchKey)
+      if(st.code==='205')keys.push('ddp')
+      const rank=keys.some(k=>k===q||k+'역'===q||k+'station'===q)?0:keys.some(k=>k.startsWith(q))?1:keys.some(k=>k.includes(q)||(k+'역').includes(q))?2:3
+      if(rank<3)ranked.push([rank,stationRows(net,line.code,[i])])
     })
-    const stations=full.join('')+partial.join('')
-    list.innerHTML=(stations?`<h3>${tr('역','Stations')}</h3>`+stations:'')||`<p class="empty">${tr('일치하는 역이 없습니다.','No matching stations.')}</p>`
+    const stations=ranked.sort((a,b)=>a[0]-b[0]).map(r=>r[1]).join('')
+    list.innerHTML=(stations?`<h3>${tr('역','Stations')} (${ranked.length})</h3>`+stations:'')||`<p class="empty">${tr('일치하는 역이 없습니다.','No matching stations.')}</p>`
   }
   field.oninput=results
   field.onkeydown=e=>{
@@ -92,7 +104,10 @@ export function directions(plan:Journey){
     if(target===start)return ''
     const next=stationName(line.stops[start+dir])
     const distKm=(Math.abs(line.stops[start].d-line.stops[target].d)/1000).toFixed(1)
-    const dirTitle=dir===1?tr('내선순환 (시계 방향)','Inner Loop (Clockwise)'):tr('외선순환 (반시계 방향)','Outer Loop (Counter-clockwise)')
+    const termName=stationName(line.stops[target])
+    const dirTitle=isLoopLine(line.code)
+      ?(dir===1?tr('내선순환 (시계 방향)','Inner Loop (Clockwise)'):tr('외선순환 (반시계 방향)','Outer Loop (Counter-clockwise)'))
+      :tr(termName+'행','Bound for '+termName)
     return `<button class="list-row" data-dir="${dir}">${badge(line,line.stops[target].code,'num')}
      <span class="value"><strong>${dirTitle}</strong><small>${tr('다음 역 '+next+' · 종점까지 '+distKm+' km','Next · '+next+' · '+distKm+' km')}</small></span>
      ${plan.dir===dir?icon('Check',20):icon('ChevronRight',16)}</button>`
@@ -101,15 +116,18 @@ export function directions(plan:Journey){
   <button class="link-row" data-do="stations">${icon('MapPin',16)}${tr('출발역 변경','Change starting station')}</button>`,'directions')
 }
 export function serviceDialog(net:Network,feed?:Feed){
-  const line=net.L2,status=feed?.lines.L2
-  const count=feed?.trains.length??0
   const checked=tr('기준 시각 ','Time ')+jst(Date.now())+' KST'
+  const rows=branches.map(code=>{
+    const line=net[code],status=feed?.lines[code]
+    const count=(feed?.estimates??[]).filter(t=>t.line===code).length
+    return `<button class="list-row service" data-service="${code}">${badge(line)}<span class="value"><strong>${routeName(line)}</strong>
+    <small>${escape(statusMessage(status))}</small></span>
+    <span class="aside">${jstatus(status)}<small>${count?trainCount(count):tr('시뮬레이션 운행','Simulated')}</small></span>${icon('ChevronRight',14)}</button>`
+  }).join('')
   modal(tr('운행 정보','Service status'),`<div class="caption">${icon('Radio',16)}<span>${checked}</span></div>
     ${operatorHeading('L2')}
-    <button class="list-row service" data-service="L2">${badge(line)}<span class="value"><strong>${routeName(line)}</strong>
-    <small>${escape(statusMessage(status))}</small></span>
-    <span class="aside">${jstatus(status)}<small>${count?trainCount(count):tr('시뮬레이션 운행','Simulated')}</small></span>${icon('ChevronRight',14)}</button>
-    <p class="note">${tr('서울 지하철 2호선 본선 순환 구간(시청~시청 48.1km, 43개 역)을 시뮬레이션합니다. 성수지선 및 신정지선은 제외됩니다.','Simulates the Seoul Line 2 main loop (City Hall to City Hall, 48.1 km, 43 stations). Seongsu and Sinjeong branches are excluded.')}</p>
+    ${rows}
+    <p class="note">${tr('서울 지하철 2호선 본선(43개 역 · 48.1 km), 성수지선(5개 역 · 5.4 km), 신정지선(5개 역 · 6.0 km) 총 51개 역을 시뮬레이션합니다.','Simulates Seoul Line 2 main loop (43 stations · 48.1 km), Seongsu branch (5.4 km), and Sinjeong branch (6.0 km) — 51 stations total.')}</p>
     <button class="link-row" data-do="credits">${icon('Info',17)}${tr('데이터 및 정보','Data & credits')}</button>`,'status')
 }
 function trainCount(n:number){
@@ -120,16 +138,19 @@ export function trainRows(net:Network,ts:Vehicle[],selected?:Vehicle){
     const line=net[t.line]
     if(!line?.stops[t.from])return ''
     const end=t.from===t.destinationIndex
-    const dirLabel=t.dir===1?tr('내선순환','Inner Loop'):tr('외선순환','Outer Loop')
+    const destStop=line.stops[t.destinationIndex]
+    const dirLabel=isLoopLine(line.code)
+      ?(t.dir===1?tr('내선순환','Inner Loop'):tr('외선순환','Outer Loop'))
+      :tr((destStop?.name??t.destination)+'행','For '+(destStop?.en??t.destination))
     return `<button data-vehicle="${escape(t.id)}" class="list-row train-row ${selected?.id===t.id?'here':''}">${badge(line,t.line)}
       <span class="value"><strong>${dirLabel} <em>${escape(serviceType(t.type))}</em></strong><small>${rowText(t,line)} ${end?tr('· 회차','· Turning'):''}</small></span>
       <span class="aside"><small>${escape(t.number)}</small>${dataBadge(t)}</span>${icon('ChevronRight',15)}</button>`
   }).join('')
 }
 export function trainDialog(net:Network,plan:Journey,ts:Vehicle[],_filter?:string){
-  const list=ts.filter(t=>t.line==='L2')
+  const list=ts.filter(t=>t.line===plan.line.code)
   const text=!list.length?tr('출발역을 선택해 바로 승차하거나 직접 운전할 수 있습니다.','Choose a starting station to ride or drive.'):
-    tr('2호선 순환선을 운행 중인 열차를 선택할 수 있습니다.','Select a train currently running on Line 2.')
+    tr(routeName(plan.line)+'을(를) 운행 중인 열차를 선택할 수 있습니다.','Select a train currently running on '+routeName(plan.line)+'.')
   modal(tr('운행 열차 선택','Train list'),`
     <p class="note">${text}</p>
     ${trainRows(net,list.sort((a,b)=>a.from-b.from||b.dir-a.dir),plan.train)}`,'trains')
@@ -207,10 +228,10 @@ export function credits(){
       '운행 중에는 광고가 표시되지 않으며, 일시정지 화면에서만 Google AdSense 광고가 표시됩니다. 방문 통계 수집을 위해 Vercel Web Analytics를 사용하며, 설정과 스탬프/아이템 진행도는 브라우저 localStorage에만 저장됩니다.',
       'Ads are never shown while riding or driving; Google AdSense appears only on the pause screen. Vercel Web Analytics is used for page view statistics, and preferences/progress are stored locally in your browser.')}</p>
     <p><a href="/privacy.html" target="_blank" rel="noopener" style="color:#5adca9;text-decoration:underline">${tr('개인정보처리방침 보기','View Privacy Policy')}</a> · ${tr('문의','Contact')}: <code>[여기에 이메일 입력]</code></p>
-    <h3>${tr('3D 에셋 및 오픈소스 출처','3D assets & open-source credits')}</h3>
+    <h3>${tr('지도 데이터 및 3D 에셋 출처','Map data, 3D assets & open-source credits')}</h3>
     <p>${tr(
-      '승객 캐릭터 모델: Kenney Mini Characters 1 (CC0 1.0 Universal, kenney.nl). 재질/환경맵 일부: Poly Haven (CC0).',
-      'Passenger character models: Kenney Mini Characters 1 (CC0 1.0 Universal, kenney.nl). Materials/HDRI: Poly Haven (CC0).')}</p>
+      '지도 배경(한강, 도로, 공원, 건물 윤곽, 지하철 출입구): © OpenStreetMap contributors (ODbL). 승객 캐릭터 모델: Kenney Mini Characters 1 (CC0 1.0 Universal, kenney.nl). 재질/환경맵 일부: Poly Haven (CC0).',
+      'Map basemap (Han River, roads, parks, building footprints, subway exits): © OpenStreetMap contributors (ODbL). Passenger character models: Kenney Mini Characters 1 (CC0 1.0 Universal, kenney.nl). Materials/HDRI: Poly Haven (CC0).')}</p>
     <h3>${tr('원작 및 MIT 라이선스','Original project & MIT License')}</h3>
     <p>${tr(
       '본 프로젝트는 oneplus7profan-jpg/tokyo-subway-simulator (MIT License)를 기반으로 서울 2호선용으로 개작했습니다.',

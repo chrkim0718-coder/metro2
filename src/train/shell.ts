@@ -15,8 +15,8 @@ export interface CarSpace {
   half:number
 }
 export function carSpace(f:TrainSpec,cab:boolean):CarSpace{
-  const front=-f.length/2+(cab?.48:.36)
-  const back=f.length/2-.36
+  const front=-f.length/2+(cab?.48:.24)
+  const back=f.length/2-.24
   const cabBack=cab?Math.min(f.doors[0]-f.doorWidth/2-.135,-f.length/2+2.21):front+.05
   const eave=f.height-(f.code==='E'?.218:.251)
   const ceiling=Math.min(f.height-.097,f.floor+2.265)

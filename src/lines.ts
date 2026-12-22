@@ -23,10 +23,11 @@ export type Feed = {
   feeds:Record<string,{state:'ok'|'stale'|'unavailable'|'disabled';fetchedAt:number|null;sourceAt:number|null;url:string}>
 }
 
-export const lines = ['L2']
-export const branches = ['L2']
+export const lines = ['L2','L2S','L2J']
+export const branches = ['L2','L2S','L2J']
 export const isToei = (_code:string) => false
 export const mainCode = (code:string)=>code
+export const isLoopLine = (code:string)=>code==='L2'
 export const home = (line:Line):Journey=>({line,start:line.home,dir:line.home===line.stops.length-1?-1:1})
 export const terminal = (line:Line,dir:Dir)=>dir>0 ? line.stops.length-1 : 0
 export const clamp = (v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v))
@@ -43,8 +44,10 @@ export const seatName=(plan:Journey)=>plan.line.stops[plan.start].name
 export const destIndex=(plan:Journey)=>plan.train?.destinationIndex??terminal(plan.line,plan.dir)
 export const destName=(plan:Journey)=>plan.line.stops[destIndex(plan)]?.name??plan.line.stops[terminal(plan.line,plan.dir)].name
 export const meta:Record<string,[string,string,string,number,number,number,number]> = {
-  // Display colour, line speed (km/h), representative startup and service braking (km/h/s), initial station (0 = 시청)
+  // Display colour, line speed (km/h), representative startup and service braking (km/h/s), initial station
   L2:['2호선','Line 2','#00A84D',80,3.0,3.5,0],
+  L2S:['성수지선','Seongsu Branch','#23B263',75,3.0,3.5,0],
+  L2J:['신정지선','Sinjeong Branch','#00965E',75,3.0,3.5,0],
 }
 export function networkFrom(data:Record<string,Pick<Line,'path'|'stops'>>):Network {
   return Object.fromEntries(branches.map(code=>{

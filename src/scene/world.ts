@@ -788,6 +788,43 @@ export class RailWorld {
     }
     this.rivers.renderReflection(this.renderer,this.camera,prefs.quality!=='low')
     this.film.render(this.scene,this.camera)
+    this.renderDoorPip()
+  }
+  private doorCam=new T.PerspectiveCamera(58,16/10,.1,110)
+  private renderDoorPip(){
+    const el=document.getElementById('door-cam')
+    if(!el||el.hidden)return
+    if(this.onPlatform||(this.mode!=='cab'&&this.mode!=='front')||!this.sim.stopped||this.sim.doors<=.02)return
+    const rect=el.getBoundingClientRect()
+    const canvasRect=this.renderer.domElement.getBoundingClientRect()
+    if(rect.width<20||rect.height<20||canvasRect.width<1||canvasRect.height<1)return
+    const car=this.train.cars[0]
+    if(!car)return
+    const side=this.sim.current.side
+    // Position camera inside Car 1 looking diagonally across the opening doors & platform
+    const localPos=new T.Vector3(-side*(this.train.width*.28),this.train.floor+1.62,this.train.doors[0]-1.35)
+    const localLook=new T.Vector3(side*(this.train.width*.68),this.train.floor+1.18,this.train.doors[0]+.25)
+    this.doorCam.position.copy(localPos).applyQuaternion(car.quaternion).add(car.position)
+    const target=localLook.applyQuaternion(car.quaternion).add(car.position)
+    this.doorCam.aspect=rect.width/rect.height
+    this.doorCam.updateProjectionMatrix()
+    this.doorCam.up.copy(worldUp)
+    this.doorCam.lookAt(target)
+    const x=Math.round(rect.left-canvasRect.left)
+    const y=Math.round(canvasRect.bottom-rect.bottom)
+    const w=Math.round(rect.width)
+    const h=Math.round(rect.height)
+    const r=this.renderer
+    const prevAuto=r.autoClear
+    r.autoClear=false
+    r.setScissorTest(true)
+    r.setViewport(x,y,w,h)
+    r.setScissor(x,y,w,h)
+    r.clearDepth()
+    r.render(this.scene,this.doorCam)
+    r.setScissorTest(false)
+    r.setViewport(0,0,canvasRect.width,canvasRect.height)
+    r.autoClear=prevAuto
   }
   dispose(){
     if(this.closed)return

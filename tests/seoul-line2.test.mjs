@@ -279,3 +279,50 @@ test('Unattended train auto-departs on dwell schedule and next train arrives at 
     assert.equal(door.carIndex, 4)
   }
 })
+
+test('Seongsu branch (L2S, 4 cars) and Sinjeong branch (L2J, 6 cars) complete bidirectional runs with valid clearance', () => {
+  assert.equal(net.L2S.stops.length, 5)
+  assert.equal(net.L2S.train.count, 4)
+  assert.equal(net.L2S.stops[0].name, '성수')
+  assert.equal(net.L2S.stops.at(-1).name, '신설동')
+
+  assert.equal(net.L2J.stops.length, 5)
+  assert.equal(net.L2J.train.count, 6)
+  assert.equal(net.L2J.stops[0].name, '신도림')
+  assert.equal(net.L2J.stops.at(-1).name, '까치산')
+
+  for (const code of ['L2S', 'L2J']) {
+    const line = net[code]
+    for (const dir of [1, -1]) {
+      const c = new Course(line, dir, tracks)
+      const start = dir === 1 ? 0 : line.stops.length - 1
+      const sim = new Simulation(c, { line, start, dir }, 'ride')
+      let steps = 0
+      while (sim.phase !== 'end' && steps < 10000) {
+        sim.step(0.25)
+        steps++
+      }
+      assert.equal(sim.phase, 'end', `${code} dir=${dir} did not finish`)
+      assert.equal(sim.results.length, 4, `${code} dir=${dir} should record 4 arrivals`)
+    }
+  }
+})
+
+test('Timetable schedule, ride comfort, and weighted stop evaluation produce valid breakdowns', () => {
+  const c = new Course(line2, 1, tracks)
+  const sim = new Simulation(c, { line: line2, start: 0, dir: 1 }, 'ride')
+  assert.ok(sim.targetScheduledSec > 0, 'Target station has scheduled arrival time')
+  assert.equal(sim.comfort, 100, 'Initial comfort starts at 100%')
+
+  let steps = 0
+  while (sim.results.length < 1 && steps < 2000) {
+    sim.step(0.25)
+    steps++
+  }
+  assert.equal(sim.results.length, 1)
+  const r = sim.results[0]
+  assert.ok(r.precisionScore >= 0 && r.precisionScore <= 100)
+  assert.ok(r.comfortScore >= 0 && r.comfortScore <= 100)
+  assert.ok(r.punctualityScore >= 0 && r.punctualityScore <= 100)
+  assert.ok(r.score >= 0 && r.score <= 100)
+})

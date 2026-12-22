@@ -1,19 +1,13 @@
-import {City,type Viewport} from './city.ts'
+import {City,type Viewport,type Box} from './city.ts'
 import {displayCode,drawMark} from './identity.ts'
 import {tr,lineName,stationName,isEnglish} from './i18n.ts'
 import {branches,clamp,mainCode,mix,pointAt,position,smoothstep,type Journey,type Line,type Network,type Stop,type Vehicle,type Dir} from './lines.ts'
+import {getStationMeta,levelLabel,transferLabel} from './station-meta.ts'
 
 export type Pick={line:Line;index:number;train?:Vehicle}
 type Hit=Pick&{x:number;y:number;r:number}
-type Box=[x:number,y:number,w:number,h:number]
 type Candidate={line:Line;stop:Stop;index:number;priority:number}
 const hubs=new Set('시청 을지로입구 을지로3가 동대문역사문화공원 왕십리 성수 건대입구 강변 잠실 삼성 선릉 강남 교대 사당 서울대입구 신림 구로디지털단지 대림 신도림 영등포구청 당산 합정 홍대입구 신촌 충정로'.split(' '))
-const landmarks:[string,string,number,number][]=[
-  ['남산','Namsan',1100,1350],['한강','Han River',-1200,4500],
-  ['여의도','Yeouido',-4600,4200],['서울숲','Seoul Forest',5500,2350],
-  ['올림픽공원','Olympic Park',12800,5200],['관악산','Gwanaksan',-1600,11500],
-  ['북악산','Bugaksan',0,-2600]
-]
 const collision=(a:Box,b:Box,space=0)=>a[0]<b[0]+b[2]+space&&a[0]+a[2]+space>b[0]&&a[1]<b[1]+b[3]+space&&a[1]+a[3]+space>b[1]
 const inBox=(b:Box,x:number,y:number)=>x>b[0]&&x<b[0]+b[2]&&y>b[1]&&y<b[1]+b[3]
 const norm=(n:number)=>Math.round(n*10)/10
@@ -28,6 +22,8 @@ export class RailMap {
   base:HTMLCanvasElement
   overlay:HTMLCanvasElement
   private city:City
+  private backing=document.createElement('canvas')
+  private bg?:{x:number;y:number;z:number;w:number;h:number;ratio:number;city:boolean;details:boolean;hasAtlas:boolean}
   private v:Viewport={x:0,y:0,z:.08,w:0,h:0,cx:0,cy:0,ratio:1}
   private center={x:0,y:0}
   private selected:Journey
@@ -46,7 +42,6 @@ export class RailMap {
   private pinch=0
   private click?:{x:number;y:number}
   private unclean=true
-  private moving=false
   private paused=false
   private first=true
   private animation?:{from:Viewport;to:{x:number;y:number;z:number};time:number}
@@ -65,6 +60,13 @@ export class RailMap {
   onBlank:()=>void=()=>{}
   get cityVisible(){return this.city.visible}
   set cityVisible(yes:boolean){this.city.visible=yes}
+  get detailsVisible(){return this.city.detailsVisible}
+  set detailsVisible(yes:boolean){this.city.detailsVisible=yes;this.invalidate()}
+  inspectSelected(){
+    const s=this.selected
+    const p=s.train?pointAt(s.line.path,position(s.train,s.line)):s.line.stops[s.start]
+    this.goto(p.x,p.y,.56)
+  }
   constructor(host:HTMLElement,network:Network,initial:Journey){
     this.network=network;this.selected=initial
     this.base=host.querySelector('#base-map')!
@@ -139,6 +141,45 @@ export class RailMap {
     const z=w<740?clamp(w/22000,.025,.05):clamp(Math.min((w-322)/21500,h/13500),.032,.085)
     this.goto(1800,4600,z,animate)
   }
+  locatePlayer(){
+    if(!this.player)return
+    const p=pointAt(this.player.line.path,this.player.d)
+    this.goto(p.x,p.y,Math.max(this.v.z,.22))
+  }
+  private drawBacking(c:CanvasRenderingContext2D,v:Viewport){
+    const margin=120
+    const hasAtlas=!!this.city.loadedAtlas
+    const b=this.bg
+    const need=!b||b.z!==v.z||b.w!==v.w||b.h!==v.h||b.ratio!==v.ratio||
+      b.city!==this.city.visible||b.details!==this.city.detailsVisible||b.hasAtlas!==hasAtlas||
+      Math.abs(v.x-b.x)*v.z>margin-4||Math.abs(v.y-b.y)*v.z>margin-4
+    if(need){
+      this.bg={x:v.x,y:v.y,z:v.z,w:v.w,h:v.h,ratio:v.ratio,city:this.city.visible,details:this.city.detailsVisible,hasAtlas}
+      const W=v.w+margin*2,H=v.h+margin*2
+      this.backing.width=Math.ceil(W*v.ratio);this.backing.height=Math.ceil(H*v.ratio)
+      const bc=this.backing.getContext('2d',{alpha:false})!
+      bc.setTransform(v.ratio,0,0,v.ratio,0,0)
+      this.city.draw(bc,{x:v.x,y:v.y,z:v.z,w:W,h:H,cx:v.cx+margin,cy:v.cy+margin,ratio:v.ratio},false)
+    }
+    const ox=margin+(v.x-this.bg!.x)*v.z
+    const oy=margin+(v.y-this.bg!.y)*v.z
+    c.drawImage(this.backing,-ox,-oy,this.backing.width/v.ratio,this.backing.height/v.ratio)
+  }
+  private drawProgressOverlay(c:CanvasRenderingContext2D,line:Line,fromD:number,toD:number,width:number,color:string){
+    const lo=Math.min(fromD,toD),hi=Math.max(fromD,toD)
+    if(hi-lo<1)return
+    const p=new Path2D()
+    let started=false
+    for(const [x,y,d] of line.path){
+      if(d<lo||d>hi)continue
+      if(!started){const a=pointAt(line.path,lo);p.moveTo(a.x,a.y);started=true}
+      p.lineTo(x,y)
+    }
+    const b=pointAt(line.path,hi)
+    if(!started){const a=pointAt(line.path,lo);p.moveTo(a.x,a.y)}
+    p.lineTo(b.x,b.y)
+    c.lineWidth=width;c.strokeStyle=color;c.stroke(p)
+  }
   private goto(x:number,y:number,z:number,animate=true){
     const v=this.v
     z=clamp(z,zoomMin,zoomMax)
@@ -201,13 +242,13 @@ export class RailMap {
         this.v.x-=(p.x-last.x)/this.v.z;this.v.y-=(p.y-last.y)/this.v.z
         this.bound()
       }
-      this.moving=true;this.invalidate()
+      this.invalidate()
     }
     canvas.onpointerup=ev=>{
       this.pointers.delete(ev.pointerId)
       canvas.style.cursor='grab'
       if(!this.pointers.size){
-        this.moving=false;this.invalidate()
+        this.invalidate()
         const p=this.click;this.click=undefined
         if(p){
           const hit=this.hit(p.x,p.y,ev.pointerType==='touch'?6:1)
@@ -225,7 +266,7 @@ export class RailMap {
       }
     }
     canvas.onpointerleave=()=>this.hideTip()
-    canvas.onpointercancel=()=>{this.pointers.clear();this.click=undefined;this.moving=false;this.invalidate()}
+    canvas.onpointercancel=()=>{this.pointers.clear();this.click=undefined;this.invalidate()}
   }
   private hit(x:number,y:number,extra:number){
     let best:Hit|undefined,score=Infinity
@@ -245,8 +286,19 @@ export class RailMap {
     if(!hit){this.hideTip();return}
     const {line,index,train}=hit
     const name=lineName(line.code),sep=' · '
-    const msg=train?[name,train.number,train.dir===1?tr('내선순환','Inner Loop'):tr('외선순환','Outer Loop'),tr('운행 중','Active')].join(sep):
-      [displayCode(line.stops[index].code),stationName(line.stops[index]),name].join(sep)
+    let msg:string
+    if(train){
+      msg=[name,train.number,train.dir===1?tr('내선순환','Inner Loop'):tr('외선순환','Outer Loop'),tr('운행 중','Active')].join(sep)
+    }else{
+      const st=line.stops[index]
+      const meta=getStationMeta(st.code)
+      const parts=[displayCode(st.code),stationName(st)]
+      if(meta){
+        parts.push(levelLabel(meta.level,isEnglish()))
+        if(meta.transfers.length)parts.push((isEnglish()?'Transfer ':'환승 ')+meta.transfers.map(t=>transferLabel(t,isEnglish())).join(', '))
+      }else parts.push(name)
+      msg=parts.join(sep)
+    }
     if(msg!==this.lastHover){
       this.tooltip.textContent=msg;this.tooltip.hidden=false;this.lastHover=msg
     }
@@ -265,7 +317,7 @@ export class RailMap {
   private paint(){
     const v=this.v, c=this.base.getContext('2d',{alpha:false})!
     c.setTransform(v.ratio,0,0,v.ratio,0,0)
-    this.city.draw(c,v,this.moving||!!this.animation)
+    this.drawBacking(c,v)
     const active=this.selected.line
     const isFocus=(line:Line)=>line===active||mainCode(line.code)===mainCode(active.code)
     const z=v.z
@@ -280,11 +332,20 @@ export class RailMap {
       const w=(isFocus(line)?5.3:3.55)*thickness/z
       c.globalAlpha=alpha(line)
       c.lineWidth=w+2.65*thickness/z;c.strokeStyle='#080f18';c.stroke(p)
-      c.lineWidth=w;c.strokeStyle=line.color
-      if(isFocus(line)){
-        c.shadowBlur=10*v.ratio;c.shadowColor=line.color+'70'
-        c.stroke(p);c.shadowBlur=0
-      }else c.stroke(p)
+      if(isFocus(line)&&this.player&&this.player.line===line){
+        // Muted traveled portion + bright remaining portion
+        c.lineWidth=w;c.strokeStyle='#236e4b';c.stroke(p)
+        const targetD=this.player.dir>0?line.length:0
+        c.shadowBlur=10*v.ratio;c.shadowColor='#38f09480'
+        this.drawProgressOverlay(c,line,this.player.d,targetD,w,'#34e88d')
+        c.shadowBlur=0
+      }else{
+        c.lineWidth=w;c.strokeStyle=line.color
+        if(isFocus(line)){
+          c.shadowBlur=10*v.ratio;c.shadowColor=line.color+'70'
+          c.stroke(p);c.shadowBlur=0
+        }else c.stroke(p)
+      }
     }
     c.restore()
     this.hits=[];this.texts=[]
@@ -295,17 +356,19 @@ export class RailMap {
         const {x,y}=this.xy(s)
         if(!this.inView(x,y))return
         this.hits.push({x,y,line,index,r:9})
-        const big=(this.countNames.get(s.name)!>1||hubs.has(s.name)||index===0||index===line.stops.length-1)
+        const meta=getStationMeta(s.code)
+        const isTransfer=(meta?.transfers.length??0)>0
+        const big=(isTransfer||this.countNames.get(s.name)!>1||hubs.has(s.name)||index===0||index===line.stops.length-1)
         if(!big&&z<.029&&!isFocus(line))return
         const focus=isFocus(line)
-        const size=(big?4.95:3.55)*clamp(thickness,.7,1.4)+(focus?1:0)
+        const size=(big?5.1:3.6)*clamp(thickness,.7,1.4)+(focus?1:0)
         if(!focus&&dots.some(a=>Math.hypot(a.x-x,a.y-y)<4))return
         stationGlyph(c,x,y,size)
         c.fillStyle=big||focus?'#f9fbff':'#17202c';c.fill()
-        c.strokeStyle=focus?'#201809':'#0c1219';c.lineWidth=1.7;c.stroke()
+        c.strokeStyle=focus?'#082117':'#0c1219';c.lineWidth=1.7;c.stroke()
         if(!big&&!focus){
           stationGlyph(c,x,y,size-.45);c.lineWidth=1.5;c.strokeStyle=line.color;c.stroke()
-        }else if(focus||z>.12){
+        }else if(isTransfer||focus||z>.12){
           stationGlyph(c,x,y,size*.47);c.fillStyle=line.color;c.fill()
         }
         dots.push({x,y,big})
@@ -343,24 +406,22 @@ export class RailMap {
         const box=candidates.find(([bx,by])=>bx>=0&&by>=0&&bx+w<=v.w&&by+h<=v.h)??candidates[0]
         if(!med&&!focus&&z<.092&&this.texts.some(r=>collision(r,box,14)))continue
         c.textAlign='left';c.textBaseline='middle';c.lineJoin='round'
-        c.strokeStyle='#101721';c.lineWidth=4
+        c.strokeStyle='#0c1a24';c.lineWidth=4
         c.strokeText(caption,box[0]+1,box[1]+h/2+.5)
         c.fillStyle=big?'#f5f7fa':focus?'#ffdfa0':med?'#cdd6de':'#a3b0bd'
         c.fillText(caption,box[0]+1,box[1]+h/2+.5)
         seen.add(stop.name)
         this.texts.push(Object.assign(box,{hit:{line,index}}))
       }
-      for(const [name,en,wx,wy] of landmarks){
-        const caption=tr(name,en)
-        const {x,y}=this.xy({x:wx,y:wy})
-        c.font='500 11px '+labelFont
-        const width=c.measureText(caption).width+3
-        const bx:Box=[x-width/2,y-7,width,14]
-        if(z<.063||this.texts.some(o=>collision(o,bx,4))||dotBoxes.some(o=>collision(o,bx,3)))continue
-        c.textAlign='center';c.textBaseline='middle'
-        c.fillStyle=name.includes('한강')?'#6484a5':'#5f887f';c.fillText(caption,x,y)
-        this.texts.push(bx)
-      }
+      // Numbered station exit badges at street zoom
+      const exitsShown=this.city.drawExits(c,p=>this.xy(p),z,v.w,v.h,this.texts)
+      const exitKey=document.getElementById('exit-key')
+      if(exitKey)exitKey.hidden=exitsShown===0
+      // Real OSM places (Han River, bridges, mountains, parks, dongs, major roads)
+      this.city.drawPlaces(c,p=>this.xy(p),z,v.w,v.h,this.texts,dotBoxes,labelFont)
+    }else{
+      const exitKey=document.getElementById('exit-key')
+      if(exitKey)exitKey.hidden=true
     }
     const m=[10,20,50,100,200,500,1000,2000,5000].find(d=>d*z>49)??5000
     const scale=document.getElementById('scale')
@@ -401,10 +462,42 @@ export class RailMap {
     }
     const {x,y}=this.mark=this.marker()
     let overlaps=false
+    const myBtn=document.getElementById('my-train-btn')
+    if(myBtn)myBtn.hidden=!this.player
     if(this.player){
       const a=pointAt(this.player.line.path,this.player.d)
       const pos=this.xy(a)
       overlaps=Math.hypot(pos.x-x,pos.y-y)<50
+      if(myBtn){
+        const away=pos.x<20||pos.y<20||pos.x>v.w-20||pos.y>v.h-20
+        const heading=a.angle+(this.player.dir>0?0:Math.PI)+Math.PI/2
+        const bearing=away?Math.atan2(pos.x-v.w*.5,v.h*.5-pos.y):heading
+        myBtn.classList.toggle('away',away)
+        const arrow=myBtn.querySelector<HTMLElement>('i')
+        if(arrow)arrow.style.transform=`rotate(${bearing.toFixed(3)}rad)`
+      }
+      // Draw actual 10-car consist along track curve at street zoom
+      const cars=this.player.line.train.count
+      if(v.z>=.14&&v.z*cars*20>=30){
+        c.save()
+        const r=Math.min(5.5,2.2+v.z*1.9),gap=Math.min(1.2,.45+v.z*.65)
+        for(let j=0;j<cars;j++){
+          const tPos=clamp(this.player.d+((cars-1)/2-j)*20*this.player.dir,0,this.player.line.length)
+          const pa=this.xy(pointAt(this.player.line.path,clamp(tPos+9.6,0,this.player.line.length)))
+          const pb=this.xy(pointAt(this.player.line.path,clamp(tPos-9.6,0,this.player.line.length)))
+          const half=Math.hypot(pb.x-pa.x,pb.y-pa.y)*.5
+          if(half<.5)continue
+          c.save()
+          c.translate((pa.x+pb.x)*.5,(pa.y+pb.y)*.5)
+          c.rotate(Math.atan2(pa.y-pb.y,pa.x-pb.x))
+          c.fillStyle='#0a1e28'
+          c.fillRect(-half-.1,-r-1,2*half+.2,2*r+2)
+          c.fillStyle='#52f0ea'
+          if(half>gap)c.fillRect(-half+gap,-r,2*(half-gap),2*r)
+          c.restore()
+        }
+        c.restore()
+      }
       c.save()
       c.translate(pos.x,pos.y)
       c.shadowColor='#081119';c.shadowBlur=12

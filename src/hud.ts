@@ -4,10 +4,12 @@ import {displayCode} from './identity.ts'
 import {isEnglish,lineName,modelName,stationName,tr} from './i18n.ts'
 import {type Simulation,type Phase,notchLabel} from './simulation.ts'
 import type {ForwardProfile,GradeType} from './grade.ts'
-import {clamp,jst,km} from './lines.ts'
+import {clamp,isLoopLine,jst,km} from './lines.ts'
 import {TIME_PRESETS,WEATHER_PRESETS} from './scene/timeofday.ts'
 import {BGM_LABELS,type BgmKey} from './soundtrack.ts'
 import {formatNpcPrompt,getNpcSpec,QUEST_ITEMS,STAMP_ICON_PATH,STAMP_STATIONS,type NpcSpec,type QuestProgressStore} from './npcs.ts'
+import {MiniMap} from './minimap.ts'
+import {getStationMeta,levelLabel,TRANSFER_COLORS,transferLabel,transferShort} from './station-meta.ts'
 
 export const views:[CameraType,string,string,Icon][]=[
   ['cab','운전실','Cab','Gauge'],['passenger','객실','Interior','Armchair'],['window','창가','Window','Eye'],
@@ -117,8 +119,17 @@ function gradeCardHTML(){
       </div>
     </div>`
 }
+function comfortBarHTML(){
+  return `<div id="comfort-card" class="comfort-card glass" aria-label="${tr('구간 승차감','Ride comfort')}">
+      <div class="comfort-head">
+        <span>${tr('승차감','COMFORT')}</span>
+        <strong id="comfort-val">100%</strong>
+      </div>
+      <div class="comfort-track"><i id="comfort-fill" style="width:100%"></i></div>
+    </div>`
+}
 function gaugeHTML(){
-  return `<div class="drive-left">${gradeCardHTML()}<div class="speedo glass">
+  return `<div class="drive-left">${comfortBarHTML()}${gradeCardHTML()}<div class="speedo glass">
       <div class="dial">${gauge}<div><strong id="kmh">0</strong><small>km/h</small></div></div>
       <div class="drive-metrics">
         <div class="speed-limit" title="${tr('제한 속도 (km/h)','Speed limit (km/h)')}"><span id="limit">80</span></div>
@@ -142,6 +153,8 @@ export class Hud {
   private lastBgmSig=''
   private lastProfilePos=-9999
   private stamp=0
+  private minimap?:MiniMap
+  private minimapCollapsed=false
   hidden=false
   constructor(game:HTMLElement,sim:Simulation,start:number){
     this.root=game;this.sim=sim;this.clock=start
@@ -177,9 +190,22 @@ export class Hud {
           <button class="trip glass" data-act="line" title="${tr('전체 노선도 및 현재 위치 (L)','Stops and current position (L)')}">
             <div class="trip-title"></div>
             <div class="next-stop"><span id="when">${tr('다음 역','Next')}</span><b id="next-name"></b><small id="next-id"></small><em id="meters"></em></div>
+            <div class="trip-timing"><span>${tr('예정','ETA')} <time id="eta-time">--:--</time></span><em id="sched-margin" class="ontime">${tr('정시','On time')}</em></div>
             <div id="journey-progress"><i></i></div>
           </button>
           <div class="identity-notice hud-identity"><span id="hud-operator"></span>${identityNotice()}</div>
+          <div id="mini-map" class="mini-map glass${this.minimapCollapsed?' collapsed':''}">
+            <button type="button" class="mini-map-btn" data-act="chart" title="${tr('전체 노선 지도 열기 (G)','Open full route map (G)')}" aria-label="${tr('전체 노선 지도 열기','Open full route map')}">
+              <canvas id="mini-chart" aria-hidden="true"></canvas>
+              <span class="mini-north">N</span>
+              <small class="mini-attr">© OSM</small>
+              <span class="mini-expand-ico">${icon('Maximize',13)}</span>
+            </button>
+            <button type="button" id="mini-fold" class="mini-fold" data-act="minimap-fold" title="${this.minimapCollapsed?tr('미니맵 펼치기','Expand minimap'):tr('미니맵 접기','Collapse minimap')}" aria-expanded="${!this.minimapCollapsed}">
+              ${icon(this.minimapCollapsed?'MapIcon':'ChevronUp',14)}
+              <span>${tr('미니맵','Map')}</span>
+            </button>
+          </div>
           </div>
           <div class="right-tools">
             <div class="glass game-buttons">
@@ -261,9 +287,19 @@ export class Hud {
           <div class="vjoy-knob"></div>
           <span id="vjoy-label">${tr('시점','Look')}</span>
         </div>
+        <button id="door-cam" type="button" class="door-cam" data-act="door-cam" hidden title="${tr('객실 시점으로 크게 보기','Switch to cabin view')}">
+          <span class="door-cam-tag">${tr('객실','CABIN')} <b>CAM</b></span>
+          <span class="door-cam-side" id="door-cam-side"></span>
+        </button>
         <div id="leg-score" class="glass" hidden></div>`
     this.rail=$('#journey-progress i',game)
     this.arc=game.querySelector<SVGElement>('#gauge-fill')!
+    const miniCanvas=game.querySelector<HTMLCanvasElement>('#mini-chart')
+    if(miniCanvas){
+      if(!this.minimap)this.minimap=new MiniMap(miniCanvas,this.sim.course.line)
+      else this.minimap.rebind(miniCanvas)
+      this.minimap.collapsed=this.minimapCollapsed
+    }
     this.identity()
     this.mode()
     if(scoreVisible)this.showScore()
@@ -271,9 +307,11 @@ export class Hud {
   private identity(){
     const sim=this.sim,line=sim.course.line
     const dest=escape(stationName(sim.final.stop))
-    const dirStr=sim.course.dir===1?tr('내선순환','Inner Loop'):tr('외선순환','Outer Loop')
+    const dirStr=isLoopLine(line.code)
+      ?(sim.course.dir===1?tr('내선순환','Inner Loop'):tr('외선순환','Outer Loop'))
+      :tr(dest+'행','For '+dest)
     $('.trip-title',this.root).innerHTML=`${badge(line,line.code)}<span class="trip-name">${escape(lineName(line.code))}</span>
-      <span class="trip-dest">${dirStr} · ${dest}</span>${icon('ChevronDown',16)}`
+      <span class="trip-dest">${isLoopLine(line.code)?dirStr+' · '+dest:dirStr}</span>${icon('ChevronDown',16)}`
     $('#hud-operator',this.root).innerHTML=operatorLabel(line.code)
     this.put('next-id',displayCode((sim.stopped?sim.current:sim.target).stop.code))
   }
@@ -520,6 +558,22 @@ export class Hud {
     $('#heads-up').hidden=this.hidden
     $('#hud-return').hidden=!this.hidden
   }
+  toggleMinimap(){
+    this.minimapCollapsed=!this.minimapCollapsed
+    if(this.minimap){
+      this.minimap.collapsed=this.minimapCollapsed
+      if(!this.minimapCollapsed)this.minimap.reset()
+    }
+    const wrap=this.root.querySelector<HTMLElement>('#mini-map')
+    const btn=this.root.querySelector<HTMLButtonElement>('#mini-fold')
+    if(wrap)wrap.classList.toggle('collapsed',this.minimapCollapsed)
+    if(btn){
+      btn.setAttribute('aria-expanded',String(!this.minimapCollapsed))
+      btn.title=this.minimapCollapsed?tr('미니맵 펼치기','Expand minimap'):tr('미니맵 접기','Collapse minimap')
+      btn.innerHTML=`${icon(this.minimapCollapsed?'MapIcon':'ChevronUp',14)}<span>${tr('미니맵','Map')}</span>`
+    }
+    if(!this.minimapCollapsed)this.minimap?.draw(this.sim)
+  }
   arrival(){
     if(this.sim.mode==='ride')return
     this.stamp=this.sim.elapsed
@@ -530,7 +584,10 @@ export class Hud {
     if(!r)return
     const box=$('#leg-score')
     const label=escape(tr(r.name+'역 정차','Stopped at '+stationName(this.sim.current.stop)))
-    box.innerHTML=`<b>${label}</b><span>${r.corrected?tr('위치 수정','Adjusted'):(r.error>=0?'+':'')+r.error.toFixed(2)+' m'}</span><strong>${r.score} ${tr('점',r.score===1?'pt':'pts')}</strong>`
+    const errText=r.corrected?tr('위치 수정','Adjusted'):(r.error>=0?'+':'')+r.error.toFixed(2)+' m'
+    const streakHtml=r.streak>=2?`<em class="streak-tag">${tr('연속 정위치 ×'+r.streak,'Streak ×'+r.streak)} (+${r.streakBonus})</em>`:''
+    const detail=r.corrected?'':`<small class="score-sub">${tr('정차','Stop')} ${r.precisionScore} · ${tr('승차감','Ride')} ${r.comfortScore} · ${tr('정시','Time')} ${r.punctualityScore}</small>`
+    box.innerHTML=`<div><b>${label}</b>${detail}</div><span>${errText}</span>${streakHtml}<strong>${r.score} ${tr('점',r.score===1?'pt':'pts')}</strong>`
     box.hidden=false
   }
   update(rate:number){
@@ -548,7 +605,26 @@ export class Hud {
     this.put('next-name',stationName(shown))
     this.put('next-id',displayCode(shown.code))
     this.put('meters',nearTerminus?tr('도착','Arrived'):stopped?tr('다음 · ','Next · ')+stationName(target):km(Math.abs(d)))
+    // Scheduled ETA and live punctuality margin
+    const etaSec=stopped?sim.currentScheduledSec:sim.targetScheduledSec
+    this.put('eta-time',etaSec>0?jst(this.clock+etaSec*1000).slice(0,8):'--:--')
+    const delta=sim.scheduleDelta
+    const marginEl=this.root.querySelector<HTMLElement>('#sched-margin')
+    if(marginEl){
+      const marginTxt=Math.abs(delta)<=3?tr('정시','On time'):delta>0?tr(`+${delta}초 지연`,`+${delta}s late`):tr(`${delta}초 빠름`,`${delta}s early`)
+      if(marginEl.textContent!==marginTxt)marginEl.textContent=marginTxt
+      marginEl.className=Math.abs(delta)<=3?'ontime':delta>0?'late':'early'
+    }
+    // Live passenger ride comfort bar
+    const comfort=sim.comfort
+    this.put('comfort-val',comfort+'%')
+    const cFill=this.root.querySelector<HTMLElement>('#comfort-fill')
+    if(cFill){
+      cFill.style.width=comfort+'%'
+      cFill.dataset.tier=comfort>=85?'good':comfort>=60?'mid':'low'
+    }
     this.rail.style.width=(nearTerminus?100:sim.progress*100)+'%'
+    this.minimap?.draw(sim)
     this.put('kmh',String(Math.round(v)))
     this.put('limit',String(limit))
     this.put('notch',sim.notch===-9&&isEnglish()?'EB':notchLabel(sim.notch))
@@ -650,6 +726,17 @@ export class Hud {
     }
     if(sim.elapsed-this.stamp>5)$('#leg-score').hidden=true
   }
+  updateDoorCam(camMode:CameraType,onPlatform:boolean){
+    const el=this.root.querySelector<HTMLElement>('#door-cam')
+    if(!el)return
+    const show=!this.hidden&&!onPlatform&&(camMode==='cab'||camMode==='front')&&this.sim.stopped&&this.sim.doors>.02
+    el.hidden=!show
+    if(show){
+      const sideEl=el.querySelector<HTMLElement>('#door-cam-side')
+      const txt=this.sim.current.side>0?tr('오른쪽 문','Right doors'):tr('왼쪽 문','Left doors')
+      if(sideEl&&sideEl.textContent!==txt)sideEl.textContent=txt
+    }
+  }
   route(){
     const sim=this.sim,l=sim.course.line,train=sim.plan.train
     const dirStr=sim.course.dir===1?tr('내선순환','Inner Loop'):tr('외선순환','Outer Loop')
@@ -662,9 +749,12 @@ export class Hud {
       ${verticalProfile(sim)}
       <div class="call-list">${sim.calls.map(s=>{
         const state=s.index<sim.current.index?'past':s.index===sim.current.index?'now':s.index===sim.target.index?'next':''
-        const kind=s.outside?tr('지상','Surface'):tr('지하','Underground')
-        return `<div class="call ${state}"><span><i></i></span><small>${displayCode(s.stop.code)}</small><b>${escape(stationName(s.stop))}</b>
-          <em>${state==='now'?sim.stopped?tr('정차 중','Stopped'):tr('출발','Departed'):state==='next'?tr('다음 역','Next stop'):kind+' · '+(Math.abs(s.stop.d-sim.calls[0].stop.d)/1000).toFixed(1)+' km'}</em></div>`
+        const meta=getStationMeta(s.stop.code)
+        const kind=meta?levelLabel(meta.level,isEnglish()):s.outside?tr('지상','Surface'):tr('지하','Underground')
+        const doorSide=s.side<0?tr('왼쪽 문','Left doors'):tr('오른쪽 문','Right doors')
+        const chips=meta?.transfers.length?`<span class="call-transfers">${meta.transfers.map(t=>`<span class="transfer-chip" style="--tc:${TRANSFER_COLORS[t]||'#00A84D'}" title="${escape(transferLabel(t,isEnglish()))}">${escape(transferShort(t))}</span>`).join('')}</span>`:''
+        return `<div class="call ${state}"><span><i></i></span><small>${displayCode(s.stop.code)}</small><b>${escape(stationName(s.stop))}</b>${chips}
+          <em>${state==='now'?(sim.stopped?tr('정차 중','Stopped'):tr('출발','Departed'))+' · '+doorSide:state==='next'?tr('다음 역','Next stop')+' · '+doorSide:kind+' · '+(Math.abs(s.stop.d-sim.calls[0].stop.d)/1000).toFixed(1)+' km'}</em></div>`
       }).join('')}</div>
       <div class="route-footer"><span>${Math.round(sim.distanceTravelled).toLocaleString(tr('ko-KR','en-US'))} m ${tr('주행','traveled')}</span><button data-act="route-close">${tr('운행으로 돌아가기','Back to trip')} ${icon('ArrowRight',16)}</button></div>
       <div class="identity-notice menu-identity">${identityNotice()}</div>

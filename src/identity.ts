@@ -1,20 +1,39 @@
 /** Display identities for the unofficial Seoul Line 2 fan simulator. */
 type Label = { name:string; en:string; operator:string; operatorEn:string; short:string }
 
-const line2: Label = {
-  name: '서울 지하철 2호선',
-  en: 'Seoul Line 2',
-  operator: '비공식 팬 프로젝트',
-  operatorEn: 'Unofficial Fan Project',
-  short: '2'
+const labelsByCode: Record<string, Label> = {
+  L2: {
+    name: '서울 지하철 2호선',
+    en: 'Seoul Line 2',
+    operator: '비공식 팬 프로젝트',
+    operatorEn: 'Unofficial Fan Project',
+    short: '2'
+  },
+  L2S: {
+    name: '2호선 성수지선',
+    en: 'Line 2 · Seongsu Br.',
+    operator: '비공식 팬 프로젝트',
+    operatorEn: 'Unofficial Fan Project',
+    short: '성수'
+  },
+  L2J: {
+    name: '2호선 신정지선',
+    en: 'Line 2 · Sinjeong Br.',
+    operator: '비공식 팬 프로젝트',
+    operatorEn: 'Unofficial Fan Project',
+    short: '신정'
+  }
 }
 
-export function displayLine(_code:string):Label {
-  return line2
+export function displayLine(code:string):Label {
+  return labelsByCode[code] ?? labelsByCode.L2
 }
 
 export function displayCode(code:string) {
-  return code === 'L2' ? '2' : code
+  if (code === 'L2') return '2'
+  if (code === 'L2S') return '성'
+  if (code === 'L2J') return '신'
+  return code
 }
 
 export function displayText(text:string) {

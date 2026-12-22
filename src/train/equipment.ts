@@ -236,19 +236,19 @@ function endGear(m:CoachMesh,f:TrainSpec,g:CarSpace){
   }
 }
 function connector(m:CoachMesh,f:TrainSpec,z:number,sign:number){
-  const b=f.floor,y=b+.96,zc=z+sign*.11
-  // Hollow gangway bellows (left, right, top, bottom) sized to prevent curve interpenetration.
+  const b=f.floor,y=b+.96,zc=z+sign*.13
+  // Hollow gangway bellows (left, right, top, bottom) meeting seamlessly at car boundary (z + 0.24 m)
   const openW=.84, wallW=.24, outerW=openW+wallW*2
   for(const s of sides){
-    m.box(rubber,0x202528,[s*(openW/2+wallW/2),y,zc],[wallW,2.04,.22])
-    for(let i=0;i<4;i++)m.box(trim,0x353b3e,[s*(openW/2+wallW/2+.005),y,z+sign*(.025+i*.042)],[wallW+.01,2.087,.021])
+    m.box(rubber,0x202528,[s*(openW/2+wallW/2),y,zc],[wallW,2.04,.26])
+    for(let i=0;i<5;i++)m.box(trim,0x353b3e,[s*(openW/2+wallW/2+.005),y,z+sign*(.025+i*.048)],[wallW+.01,2.087,.021])
   }
   // Top roof bellows and bottom walkway plate
-  m.box(rubber,0x202528,[0,b+1.94,zc],[outerW,.16,.22])
-  m.box(rubber,0x2a2f33,[0,b-.02,zc],[outerW,.08,.22])
-  for(let i=0;i<4;i++)m.box(trim,0x353b3e,[0,b+1.96,z+sign*(.025+i*.042)],[outerW+.018,.14,.021])
-  m.box(trim,frame,[0,b-.211,z+sign*.13],[.333,.242,.28])
-  for(const d of sides)m.box(rubber,0x1b2225,[d*(f.width/2-.067),b+.733,z+sign*.07],[.069,1.841,.14])
+  m.box(rubber,0x202528,[0,b+1.94,zc],[outerW,.16,.26])
+  m.box(rubber,0x2a2f33,[0,b-.02,zc],[outerW,.08,.26])
+  for(let i=0;i<5;i++)m.box(trim,0x353b3e,[0,b+1.96,z+sign*(.025+i*.048)],[outerW+.018,.14,.021])
+  m.box(trim,frame,[0,b-.211,z+sign*.14],[.333,.242,.28])
+  for(const d of sides)m.box(rubber,0x1b2225,[d*(f.width/2-.067),b+.733,z+sign*.10],[.069,1.841,.20])
 }
 export function equipment(m:CoachMesh,f:TrainSpec,g:CarSpace,cab:boolean){
   const b=f.floor,L=f.length

@@ -155,6 +155,7 @@ export class Game {
       this.hud.npcPrompt(nearNpc,this.progress)
       this.hud.updateQuest(this.progress)
       this.hud.updateBgm(this.audio.bgmTrack,this.audio.bgmPlaying,prefs.bgm&&!prefs.muted)
+      this.hud.updateDoorCam(this.world.mode,this.world.onPlatform)
       this.playAudio()
     }
     if(s.phase==='end')this.pause(true)
@@ -280,6 +281,8 @@ export class Game {
     if(this.stage!=='on')return
     switch(k){
       case 'hide':this.hud.toggle();break
+      case 'minimap-fold':this.hud.toggleMinimap();break
+      case 'door-cam':this.view('passenger');break
       case 'prev-car':case 'next-car':case 'seat':{
         const car=this.world.car+(k==='prev-car'?-1:k==='next-car'?1:0)
         this.world.passengerChoice(car,k==='seat'?!this.world.sitting:this.world.sitting)

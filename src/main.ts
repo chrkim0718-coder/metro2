@@ -4,13 +4,14 @@ import '@fontsource-variable/noto-sans-jp'
 import '@fontsource/barlow-condensed/600.css'
 import './style.css'
 import './language.css'
-import {lines,loadNetwork,mainCode,home,jst,terminal,routeName,destIndex,progressAt,type Feed,type Journey,type Vehicle,type Dir,type Line} from './lines.ts'
+import {isLoopLine,lines,loadNetwork,mainCode,home,jst,terminal,routeName,destIndex,progressAt,type Feed,type Journey,type Vehicle,type Dir,type Line} from './lines.ts'
 import {RailMap,type Pick} from './map.ts'
 import {icon,$,all,action,badge,jstatus,prefs,savePrefs,toast,showError,escape,basis,rowText,volumeIcon,clockText,operatorLabel,type Preferences} from './ui.ts'
 import {displayCode,displayLine,displayText} from './identity.ts'
 import {search,stationDialog,modal,lineList,trainDialog,settings,passengerDebugHtml,serviceDialog,directions,help,credits} from './dialogs.ts'
 import {shell,renderChrome} from './shell.ts'
 import {tr,isEnglish,applyDocumentLanguage,setLanguage,stationName,lineName,modelName,type Language} from './i18n.ts'
+import {getStationMeta,levelLabel,platformLabel,TRANSFER_COLORS,transferLabel} from './station-meta.ts'
 import type {Mode} from './simulation.ts'
 import type {Game} from './game.ts'
 
@@ -80,30 +81,58 @@ async function init(){
     if($('#line-status'))$('#line-status').innerHTML=jstatus(feed?.lines[journey.line.code])
   }
   async function poll(){
-    // 서울 2호선 내선/외선 순환선 가상 운행 열차 생성 (각 6편성)
+    // 서울 2호선 본선(내선/외선 각 6편성) + 성수지선(2편성) + 신정지선(2편성) 시간표 주기 기반 열차 배치
     const now=Date.now()
+    const phaseMin=((now/60000)%60)/60
     const line=net.L2
     const n=line.stops.length-1
     const loopTrains:Vehicle[]=[]
     for(let i=0;i<6;i++){
-      const fFrom=Math.floor((i*n)/6)
+      const posF=((i/6)+phaseMin*0.65)%1
+      const fIdx=Math.min(n-1,Math.floor(posF*n))
       loopTrains.push({
         id:'L2-IN-'+(201+i),number:String(2010+i*2),line:'L2',
-        from:fFrom,to:fFrom+1,dir:1,destination:'시청',type:'내선순환',
-        delay:0,updatedAt:now,progress:(i*0.17)%0.8,segmentSeconds:95,
-        destinationIndex:n,basis:'pattern',stopIndices:[]
+        from:fIdx,to:fIdx+1,dir:1,destination:'시청',type:'내선순환',
+        delay:0,updatedAt:now,progress:(posF*n)%1,segmentSeconds:92,
+        destinationIndex:n,basis:'timetable',stopIndices:[]
       })
-      const rFrom=n-Math.floor((i*n)/6)
+      const posR=((i/6)+phaseMin*0.65+0.08)%1
+      const rIdx=Math.max(1,n-Math.floor(posR*n))
       loopTrains.push({
         id:'L2-OUT-'+(201+i),number:String(2011+i*2),line:'L2',
-        from:rFrom,to:rFrom-1,dir:-1,destination:'시청',type:'외선순환',
-        delay:0,updatedAt:now,progress:(i*0.23)%0.8,segmentSeconds:95,
-        destinationIndex:0,basis:'pattern',stopIndices:[]
+        from:rIdx,to:rIdx-1,dir:-1,destination:'시청',type:'외선순환',
+        delay:0,updatedAt:now,progress:(posR*n)%1,segmentSeconds:92,
+        destinationIndex:0,basis:'timetable',stopIndices:[]
+      })
+    }
+    for(const bCode of ['L2S','L2J'] as const){
+      const bl=net[bCode]
+      if(!bl)continue
+      const bn=bl.stops.length-1
+      const pf=(phaseMin*3.5)%1
+      const fIdx=Math.min(bn-1,Math.floor(pf*bn))
+      const pr=(phaseMin*3.5+0.5)%1
+      const rIdx=Math.max(1,bn-Math.floor(pr*bn))
+      const prefix=bCode==='L2S'?5010:6010
+      loopTrains.push({
+        id:bCode+'-F1',number:String(prefix),line:bCode,
+        from:fIdx,to:fIdx+1,dir:1,destination:bl.stops[bn].name,type:'지선',
+        delay:0,updatedAt:now,progress:(pf*bn)%1,segmentSeconds:110,
+        destinationIndex:bn,basis:'timetable',stopIndices:[]
+      },{
+        id:bCode+'-R1',number:String(prefix+1),line:bCode,
+        from:rIdx,to:rIdx-1,dir:-1,destination:bl.stops[0].name,type:'지선',
+        delay:0,updatedAt:now,progress:(pr*bn)%1,segmentSeconds:110,
+        destinationIndex:0,basis:'timetable',stopIndices:[]
       })
     }
     feed={
       now,
-      lines:{L2:{status:'normal',text:'정상 운행',updatedAt:now,source:null,stale:false,trainsAvailable:true}},
+      lines:{
+        L2:{status:'normal',text:'정상 운행',updatedAt:now,source:null,stale:false,trainsAvailable:true},
+        L2S:{status:'normal',text:'정상 운행',updatedAt:now,source:null,stale:false,trainsAvailable:true},
+        L2J:{status:'normal',text:'정상 운행',updatedAt:now,source:null,stale:false,trainsAvailable:true}
+      },
       trains:[],estimates:loopTrains,feeds:{}
     }
     vehicles=loopTrains
@@ -121,10 +150,18 @@ async function init(){
     const origin=line.stops[start],destination=line.stops[end]
     const model=modelName(line)
     const track=train?rowText(train,line):stationName(origin)
-    const dirLabel=dir===1?tr('내선순환 (시계 방향)','Inner Loop'):tr('외선순환 (반시계 방향)','Outer Loop')
+    const dirLabel=isLoopLine(line.code)
+      ?(dir===1?tr('내선순환 (시계 방향)','Inner Loop'):tr('외선순환 (반시계 방향)','Outer Loop'))
+      :tr(stationName(destination)+'행','For '+stationName(destination))
     document.documentElement.style.setProperty('--route',line.color)
     const title=lineName(line.code)
     const vehicleText=train?`<button data-do="trains" class="journey-source">${icon('Radio',15)}<b>${escape(train.number)}</b> <span>${basis(train)}</span>${icon('ChevronRight',14)}</button>`:''
+    const originMeta=getStationMeta(origin.code)
+    const metaStrip=originMeta?`<div class="station-meta-strip">
+      <span class="meta-fact">${escape(levelLabel(originMeta.level,isEnglish()))} · ${escape(platformLabel(originMeta.platform,isEnglish()))}</span>
+      ${originMeta.transfers.length?`<span class="meta-transfers">${originMeta.transfers.map(t=>`<span class="transfer-chip" style="--tc:${TRANSFER_COLORS[t]||'#00A84D'}">${escape(transferLabel(t,isEnglish()))}</span>`).join('')}</span>`:''}
+      <button type="button" class="inspect-btn" data-do="inspect" title="${tr('역 주변 건물·출입구 확대','Zoom into station surroundings & exits')}">${icon('MapPin',13)}${tr('역 주변','Area')}</button>
+    </div>`:''
     $('#card').innerHTML=`<div class="card-heading">
         <button data-do="lines" id="choose-line">${badge(line,line.code)}
           <span class="line-name"><span class="operator-name">${operatorLabel(line.code)}</span><strong>${title}</strong><small lang="${tr('en','ko')}">${tr(label.en,label.name)}</small></span>${icon('ChevronDown',16)}</button>
@@ -132,7 +169,7 @@ async function init(){
         ${action('collapse','X',tr('패널 닫기','Collapse panel'),17,'hide-card')}
       </div>
       <div class="art" style="background:linear-gradient(135deg,#0d261a 0%,#006633 60%,#00a84d 100%)">
-        <img class="train-photo" src="/art/photo/${line.code}.webp" alt="${escape(model)}" decoding="async">
+        <img class="train-photo" src="/art/photo/L2.webp" alt="${escape(model)}" decoding="async">
         <div class="art-label"><strong>${model}</strong><span>${line.train.count}${tr('량 편성',' cars')}</span></div>
         <button class="switch-model" data-do="trains" title="${tr('운행 중인 열차 선택','Pick a train on this line')}">${icon('TrainFront',15)}${tr('열차 선택','Pick train')}${icon('ChevronRight',13)}</button>
       </div>
@@ -151,6 +188,7 @@ async function init(){
           </button>
           ${action('reverse','ArrowUpDown',tr('반대 방향 전환','Reverse direction'),17)}
         </div>
+        ${metaStrip}
         <div class="actions">
           <button class="btn light" data-do="ride">${icon('Armchair',19)}${tr('승차하기','Ride')}</button>
           <button class="btn amber" data-do="drive">${icon('Gauge',20,2.1)}${tr('운전하기','Drive')}</button>
@@ -199,8 +237,8 @@ async function init(){
   map.onBlank=()=>{$('#layers').hidden=true}
   function layers(){
     const layer=$('#layers')
-    layer.innerHTML=`<h3>${tr('지도 레이어','Map layers')}</h3>${([['city',tr('서울 지형·한강','Seoul geography')],['labels',tr('역명 표시','Station names')]] as const).map(([k,name])=>{
-     const state=k==='city'?map.cityVisible:map.labels
+    layer.innerHTML=`<h3>${tr('지도 레이어','Map layers')}</h3>${([['city',tr('서울 지도·도로·한강','Seoul map & roads')],['details',tr('건물·출입구 상세','Buildings & exits')],['labels',tr('역명·지명 표시','Station & place names')]] as const).map(([k,name])=>{
+     const state=k==='city'?map.cityVisible:k==='details'?map.detailsVisible:map.labels
      return `<button class="check" data-toggle="${k}" role="switch" aria-checked="${state}"><span>${name}</span><i></i></button>`
     }).join('')}
      <h3>${tr('열차 표시','Trains')}</h3><div class="pills">${[['all',tr('표시','Show')],['off',tr('숨김','Off')]].map(([k,l])=>`<button data-show="${k}" aria-pressed="${map.trains===k}">${l}</button>`).join('')}</div>
@@ -323,6 +361,8 @@ async function init(){
       case 'refresh':void poll();break
       case 'layers':layers();$('#layers').hidden=!$('#layers').hidden;break
       case 'locate':map.locate();break
+      case 'locate-player':map.locatePlayer();break
+      case 'inspect':map.inspectSelected();break
       case 'fit':map.fit();break
       case 'line-fit':map.fit(line);close();break
       case 'in':map.zoom(1.5);break
@@ -363,6 +403,7 @@ async function init(){
       if(a.toggle==='solo')map.solo=!map.solo
       if(a.toggle==='labels')map.labels=!map.labels
       if(a.toggle==='city')map.cityVisible=!map.cityVisible
+      if(a.toggle==='details')map.detailsVisible=!map.detailsVisible
       if(a.show)map.trains=a.show as typeof map.trains
       layers();map.invalidate()
     }
@@ -393,6 +434,14 @@ async function init(){
     else if(ev.key==='Escape')close()
     else if(ev.key==='+')map.zoom(1.55)
     else if(ev.key==='-')map.zoom(1/1.55)
+    else if(ev.key==='ArrowRight'||ev.key==='ArrowLeft'){
+      ev.preventDefault()
+      const stops=journey.line.stops
+      const n=stops.length-1
+      const delta=ev.key==='ArrowRight'?1:-1
+      const next=(journey.start+delta+n)%n
+      chooseStation(journey.line,next,'center')
+    }
   })
   document.addEventListener('fullscreenchange',tools)
   document.addEventListener('visibilitychange',()=>{

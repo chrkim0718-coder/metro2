@@ -70,9 +70,9 @@ export function renderChrome(onMap=false){
   $('#map-zoom').innerHTML=`
     <div class="glass">${action('locate','LocateFixed',tr('선택 역으로 이동','Center on selection'),19)}${action('fit','Scan',tr('전체 노선 보기','Show whole line'),19)}</div>
     <div class="glass">${action('in','Plus',tr('확대','Zoom in'),21)}${action('out','Minus',tr('축소','Zoom out'),21)}</div>`
-  $('#map-footer [data-do=credits]').textContent=tr('정보','Info')
+  $('#map-footer').innerHTML=`<span id="seoul-credit">SEOUL LINE 2 · © OpenStreetMap</span> <button data-do="credits">${tr('정보','Info')}</button>`
   $('#railbar').setAttribute('aria-label',tr('노선 선택','Choose a line'))
-  $('#map-key').innerHTML=`<span><b class="tri"></b>${tr('순환 열차','Loop trains')} <em id="number-model"></em></span>`
+  $('#map-key').innerHTML=`<button type="button" id="my-train-btn" data-do="locate-player" hidden title="${tr('내 열차 위치로 이동','Center on your train')}"><i aria-hidden="true"></i><span>${tr('내 열차','My train')}</span></button><span><b class="tri"></b>${tr('운행 열차','Active trains')} <em id="number-model"></em></span><span id="exit-key" hidden><b class="exit-dot">1</b>${tr('출입구','Exits')}</span>`
   $('#loading-message').textContent=tr('열차 준비 중','Preparing train')
   $('[data-do=cancel-load]').textContent=tr('취소','Cancel')
   $('.dialog-head [data-do=dismiss]')?.remove()
