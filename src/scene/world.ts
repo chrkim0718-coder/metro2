@@ -791,6 +791,7 @@ export class RailWorld {
     this.renderDoorPip()
   }
   private doorCam=new T.PerspectiveCamera(58,16/10,.1,110)
+  private doorPrevVp=new T.Vector4()
   private renderDoorPip(){
     const el=document.getElementById('door-cam')
     if(!el||el.hidden)return
@@ -810,11 +811,14 @@ export class RailWorld {
     this.doorCam.updateProjectionMatrix()
     this.doorCam.up.copy(worldUp)
     this.doorCam.lookAt(target)
-    const x=Math.round(rect.left-canvasRect.left)
-    const y=Math.round(canvasRect.bottom-rect.bottom)
-    const w=Math.round(rect.width)
-    const h=Math.round(rect.height)
     const r=this.renderer
+    r.getViewport(this.doorPrevVp)
+    const sx=this.doorPrevVp.z/canvasRect.width
+    const sy=this.doorPrevVp.w/canvasRect.height
+    const x=Math.round((rect.left-canvasRect.left)*sx)
+    const y=Math.round((canvasRect.bottom-rect.bottom)*sy)
+    const w=Math.round(rect.width*sx)
+    const h=Math.round(rect.height*sy)
     const prevAuto=r.autoClear
     r.autoClear=false
     r.setScissorTest(true)
@@ -823,7 +827,7 @@ export class RailWorld {
     r.clearDepth()
     r.render(this.scene,this.doorCam)
     r.setScissorTest(false)
-    r.setViewport(0,0,canvasRect.width,canvasRect.height)
+    r.setViewport(this.doorPrevVp)
     r.autoClear=prevAuto
   }
   dispose(){
