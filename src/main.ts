@@ -14,6 +14,8 @@ import {tr,isEnglish,applyDocumentLanguage,setLanguage,stationName,lineName,mode
 import {getStationMeta,levelLabel,platformLabel,TRANSFER_COLORS,transferLabel} from './station-meta.ts'
 import type {Mode} from './simulation.ts'
 import type {Game} from './game.ts'
+import type {CareerMission} from './career.ts'
+import {CareerLauncherUI} from './career-ui.ts'
 
 const app=$('#app')
 const delay=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
@@ -42,7 +44,7 @@ async function init(){
   const close=()=>{if(dlg.open)dlg.close();$('#layers').hidden=true}
   const status=()=>serviceDialog(net,feed)
   function tools(){
-    const silent=prefs.muted||(prefs.volume===0&&(!prefs.bgm||prefs.bgmVolume===0))
+    const silent=prefs.muted||(prefs.volume===0&&prefs.voiceVolume===0&&(!prefs.bgm||prefs.bgmVolume===0))
     all('.sound').forEach(el=>{
       el.innerHTML=volumeIcon(silent)
       el.setAttribute('aria-pressed',String(!silent))
@@ -190,6 +192,7 @@ async function init(){
         </div>
         ${metaStrip}
         <div class="actions">
+          <button class="btn light" data-do="career">${icon('Zap',18)}${tr('커리어','Career')}</button>
           <button class="btn light" data-do="ride">${icon('Armchair',19)}${tr('승차하기','Ride')}</button>
           <button class="btn amber" data-do="drive">${icon('Gauge',20,2.1)}${tr('운전하기','Drive')}</button>
         </div>
@@ -247,7 +250,7 @@ async function init(){
   }
   function sound(){
     prefs.muted=!prefs.muted
-    if(!prefs.muted&&!prefs.volume&&(!prefs.bgm||!prefs.bgmVolume))prefs.volume=.5
+    if(!prefs.muted&&!prefs.volume&&!prefs.voiceVolume&&(!prefs.bgm||!prefs.bgmVolume)){prefs.volume=.65;prefs.voiceVolume=.95}
     savePrefs();tools();active?.applySettings()
     if(!active)toast(prefs.muted?tr('사운드를 껐습니다','Sound off'):tr('열차 사운드를 켰습니다','Train sounds on'),1700)
   }
@@ -257,7 +260,7 @@ async function init(){
   function preference(k:keyof Preferences,v:string){
     Object.assign(prefs,{[k]:v==='true'?true:v==='false'?false:v})
     if(k==='bgm'){
-      if(prefs.bgm&&prefs.bgmVolume===0)prefs.bgmVolume=.65
+      if(prefs.bgm&&prefs.bgmVolume===0)prefs.bgmVolume=.35
       const pct=prefs.bgm?Math.round(prefs.bgmVolume*100):0
       const slider=document.querySelector<HTMLInputElement>('[data-range=bgmVolume]')
       if(slider)slider.value=String(pct)
@@ -288,15 +291,16 @@ async function init(){
     map.setVisible(false);$('#game').hidden=false;$('#hub').hidden=true
     active.fromMap()
   }
-  async function play(mode:Mode,plan=journey){
+  async function play(mode:Mode,plan=journey,mission?:CareerMission){
     close()
+    careerLauncher.hide()
     if(plan===journey&&plan.train&&feed){
       plan={...plan,train:{...plan.train,progress:progressAt(plan.train,(Date.now()-feed.now)/1000)}}
     }
     const token=++request
     $('#continue').hidden=true;map.player=undefined
     $('#loading').hidden=false
-    $('#preparing').textContent=lineName(plan.line.code)+tr(' · ',' · ')+modelName(plan.line)
+    $('#preparing').textContent=mission?`🎯 ${mission.title}`:lineName(plan.line.code)+tr(' · ',' · ')+modelName(plan.line)
     $('#loading-message').textContent=tr('열차 준비 중','Preparing train')
     const audio=active?.audioContext??(!window.AudioContext?undefined:new AudioContext({latencyHint:'interactive'}))
     void audio?.resume().catch(()=>{})
@@ -321,11 +325,13 @@ async function init(){
       }
       if(token!==request){void audio?.close();return}
       const game=new Game(net,plan,mode,audio,{
-        back,chart,restart:(m,p)=>void play(m,p),
+        back,chart,restart:(m,p,ms)=>void play(m,p,ms),
+        openCareer:()=>careerLauncher.show(),
+        startMission:ms=>startCareerMission(ms),
         settings:()=>{settings(active?.passengerStats());tools()},help,
         message:text=>$('#loading-message').textContent=displayText(text),
         full,sound,vehicles:()=>({vehicles,now:feed?.now??0})
-      })
+      },mission)
       active=game
       map.setVisible(false)
       $('#hub').hidden=true;$('#game').hidden=false
@@ -372,6 +378,7 @@ async function init(){
       case 'credits':credits();break
       case 'sound':sound();break
       case 'full':full();break
+      case 'career':careerLauncher.show();break
       case 'ride':case 'drive':void play(k);break
       case 'cancel-load':back();break
     }
@@ -414,6 +421,10 @@ async function init(){
       prefs.volume=Number(el.value)*.01
       if(prefs.volume>0)prefs.muted=false
       $('#vol-val').textContent=el.value+'%';tools();savePrefs();active?.applySettings()
+    }else if(el.dataset.range==='voiceVolume'){
+      prefs.voiceVolume=Number(el.value)*.01
+      if(prefs.voiceVolume>0)prefs.muted=false
+      $('#voice-vol-val').textContent=el.value+'%';tools();savePrefs();active?.applySettings()
     }else if(el.dataset.range==='bgmVolume'){
       prefs.bgmVolume=Number(el.value)*.01
       prefs.bgm=prefs.bgmVolume>0
@@ -448,7 +459,22 @@ async function init(){
     if(document.hidden)active?.autoPause()
     else if(Date.now()-lastRequest>15000)void poll()
   })
+  function startCareerMission(mission:CareerMission){
+    const line=net[mission.lineCode]??net.L2
+    const idx=Math.max(0,line.stops.findIndex(s=>s.name===mission.startStationName))
+    prefs.weather=mission.weather
+    prefs.light=mission.light
+    savePrefs()
+    const plan:Journey={line,start:idx,dir:mission.dir}
+    select(plan,'none',false)
+    void play('drive',plan,mission)
+  }
+  const careerLauncher=new CareerLauncherUI(
+    mission=>startCareerMission(mission),
+    ()=>{}
+  )
   clock();setInterval(clock,500)
   renderCard();tools();void poll()
+  careerLauncher.show()
 }
 init().catch(e=>{console.error(e);app.textContent=tr('시뮬레이터를 불러오지 못했습니다. 연결과 지도 데이터를 확인해 주세요.','Unable to load the map. Check your connection and reload the page.')})

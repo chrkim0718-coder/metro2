@@ -1,9 +1,23 @@
 import type {Network,Journey,Vehicle} from './lines.ts'
 import type {Mode} from './simulation.ts'
+import {
+  CAREER_MISSIONS,
+  INCIDENTS,
+  gradeForScore,
+  loadCareer,
+  rankForXp,
+  saveCareer,
+  type CareerMission,
+  type IncidentId,
+  type MissionSummary,
+} from './career.ts'
+import {IncidentAlertUI,MissionResultUI,playCareerAudio} from './career-ui.ts'
 export interface Host {
   back:()=>void
   chart:(line:Journey['line'],d:number,dir:Journey['dir'])=>void
-  restart:(mode:Mode,plan:Journey)=>void
+  restart:(mode:Mode,plan:Journey,mission?:CareerMission)=>void
+  openCareer?:()=>void
+  startMission?:(mission:CareerMission)=>void
   help:()=>void
   settings:()=>void
   message:(text:string)=>void
@@ -60,10 +74,24 @@ export class Game {
   private passengerDensity=prefs.passengerDensity
   private passengerCrowd=prefs.passengerCrowd
   private passengerAnim=prefs.passengerAnim
-  constructor(net:Network,plan:Journey,mode:Mode,audio:AudioContext|undefined,host:Host){
-    this.net=net;this.plan={...plan};this.mode=mode;this.host=host
+  private mission?:CareerMission
+  private careerPill?:HTMLElement
+  private incidentUI=new IncidentAlertUI()
+  private resultUI=new MissionResultUI()
+  private incidentActive=false
+  private incidentScoreDelta=0
+  private incidentXpBonus=0
+  private incidentsTriggered=0
+  private incidentsHandled=0
+  private usedIncidents=new Set<IncidentId>()
+  private driveElapsedForIncident=0
+  private nextIncidentAt=28
+  private missionCompleted=false
+  constructor(net:Network,plan:Journey,mode:Mode,audio:AudioContext|undefined,host:Host,mission?:CareerMission){
+    this.net=net;this.plan={...plan};this.mode=mode;this.host=host;this.mission=mission
     this.audioContext=audio;this.audio=new RailAudio(audio,plan.line)
     this.game=$('#game')
+    this.nextIncidentAt=mission?(mission.incidentCount>0?24:Infinity):95
   }
   async open(){
     this.host.message(tr('선로 데이터 불러오는 중','Loading tracks'))
@@ -80,7 +108,13 @@ export class Game {
     })
     this.sim.events=name=>{
       this.audio.event(name,this.sim)
-      if(name==='arrival')this.hud.arrival()
+      if(name==='arrival'){
+        this.hud.arrival()
+        this.updateCareerPill()
+        if(this.mission&&!this.missionCompleted&&this.sim.results.length>=this.mission.stopsCount){
+          this.completeCareerMission()
+        }
+      }
       if(name==='headway')toast(tr('앞 열차와의 간격 유지를 위해 잠시 서행·정차합니다','Holding briefly to maintain spacing with the train ahead'))
     }
     this.hud=new Hud(this.game,this.sim,Date.now())
@@ -110,8 +144,109 @@ export class Game {
     if(this.abort.signal.aborted)return
     this.stage='on';this.last=performance.now()
     this.hud.update(this.rate)
+    if(this.mission){
+      this.careerPill=document.createElement('div')
+      this.careerPill.className='career-hud-pill'
+      document.body.appendChild(this.careerPill)
+      this.updateCareerPill()
+      if(!prefs.muted)playCareerAudio('/audio/career/career_start.mp3',prefs.voiceVolume||0.9)
+    }
     this.frame(this.last)
     if(!this.audioContext||!this.audio.ready)toast(tr('오디오를 시작할 수 없습니다. 사운드 설정을 확인해 주세요.','Audio couldn’t start. Check your sound settings.'))
+  }
+  private updateCareerPill(){
+    if(!this.careerPill||!this.mission)return
+    const stopsDone=this.sim?.results.length??0
+    this.careerPill.innerHTML=`<span>🎯 ${this.mission.order}단계 · ${this.mission.difficultyLabel}</span><span>정차 ${stopsDone}/${this.mission.stopsCount}역</span>${this.mission.incidentCount>0?`<span>🚨 대응 ${this.incidentsHandled}/${this.mission.incidentCount}</span>`:''}`
+  }
+  private maybeTriggerIncident(dt:number){
+    if(this.incidentActive||this.missionCompleted||this.sim.mode!=='drive')return
+    if(this.sim.phase!=='driving'||this.sim.speed<3)return
+    if(this.mission&&this.incidentsTriggered>=this.mission.incidentCount)return
+    this.driveElapsedForIncident+=dt
+    if(this.driveElapsedForIncident<this.nextIncidentAt)return
+
+    const pool:IncidentId[]=this.mission&&this.mission.incidentPool.length>0
+      ?this.mission.incidentPool
+      :['drunk','fight','door','medical','smoke']
+    const available=pool.filter(id=>!this.usedIncidents.has(id))
+    const chosenId=(available.length?available:pool)[Math.floor(Math.random()*(available.length?available.length:pool.length))]
+    const spec=INCIDENTS[chosenId]
+    if(!spec)return
+
+    this.usedIncidents.add(chosenId)
+    this.incidentActive=true
+    this.incidentsTriggered++
+    this.nextIncidentAt=this.driveElapsedForIncident+48
+
+    const vol=prefs.muted?0:(prefs.voiceVolume||0.9)
+    this.incidentUI.show(spec,vol,opt=>{
+      this.incidentActive=false
+      if(!opt){
+        this.incidentScoreDelta-=18
+        toast('⚠️ 비상상황 응답 시간 초과! 안전 점수가 감점되었습니다.',3200)
+      }else{
+        this.incidentScoreDelta+=opt.scoreDelta
+        this.incidentXpBonus+=opt.xpBonus
+        if(opt.isOptimal)this.incidentsHandled++
+        toast(opt.feedback,3400)
+      }
+      this.updateCareerPill()
+    })
+  }
+  private completeCareerMission(){
+    if(!this.mission||this.missionCompleted)return
+    this.missionCompleted=true
+    this.incidentUI.hide()
+    this.stage='finish'
+    this.keys.clear()
+    this.playAudio()
+
+    const results=this.sim.results.slice(0,this.mission.stopsCount)
+    const avgBase=results.length?results.reduce((a,b)=>a+b.score,0)/results.length:70
+    const avgErr=results.length?results.reduce((a,b)=>a+Math.abs(b.error),0)/results.length:0
+    const avgComfort=results.length?Math.round(results.reduce((a,b)=>a+b.comfortScore,0)/results.length):85
+    const finalScore=Math.max(0,Math.min(100,Math.round(avgBase+this.incidentScoreDelta)))
+    const passed=finalScore>=60&&avgErr<=this.mission.maxErrorMeters+1.5
+    const grade=gradeForScore(finalScore)
+
+    const rec=loadCareer()
+    const oldRank=rankForXp(rec.xp)
+    const gainedXp=(passed?this.mission.rewardXp:Math.round(this.mission.rewardXp*0.35))+this.incidentXpBonus
+    rec.xp+=gainedXp
+    rec.stationsServed+=results.length
+    rec.incidentsResolved+=this.incidentsHandled
+    if(passed){
+      const prev=rec.completedMissions[this.mission.id]
+      if(!prev||finalScore>=prev.bestScore){
+        rec.completedMissions[this.mission.id]={grade,bestScore:finalScore}
+      }
+    }
+    const newRank=rankForXp(rec.xp)
+    const promoted=newRank.level>oldRank.level
+    saveCareer(rec)
+
+    const summary:MissionSummary={
+      mission:this.mission,
+      passed,
+      grade,
+      finalScore,
+      avgErrorMeters:avgErr,
+      avgComfort,
+      incidentsTotal:this.incidentsTriggered,
+      incidentsHandled:this.incidentsHandled,
+      gainedXp,
+      oldRank,
+      newRank,
+      promoted,
+    }
+    const nextMission=passed?CAREER_MISSIONS.find(m=>m.order===this.mission!.order+1):undefined
+    const vol=prefs.muted?0:(prefs.voiceVolume||0.9)
+    this.resultUI.show(summary,vol,{
+      onNext:nextMission?()=>{this.host.startMission?.(nextMission)}:undefined,
+      onRetry:()=>{this.host.restart('drive',this.plan,this.mission)},
+      onHub:()=>{this.host.back();this.host.openCareer?.()},
+    })
   }
   private frame=(t:number)=>{
     if(this.stage==='off')return
@@ -138,6 +273,7 @@ export class Game {
       else this.world.look(this.joy.x*dt*260,this.joy.y*dt*210)
     }
     s.step(dt*this.rate)
+    this.maybeTriggerIncident(dt*this.rate)
     this.emitProgress(this.progress.onStep(dt,{
       currentStationName:s.current.stop.name,
       stopped:s.stopped,
@@ -161,7 +297,7 @@ export class Game {
     if(s.phase==='end')this.pause(true)
   }
   private playAudio(){
-    if(this.sim&&this.world)this.audio.update(this.sim,this.world.mode,this.stage!=='on',prefs.muted?0:prefs.volume,this.rate,this.world.listenerCar,this.world.traffic?.distance,prefs.bgm,prefs.weather,prefs.light,prefs.muted?0:prefs.bgmVolume)
+    if(this.sim&&this.world)this.audio.update(this.sim,this.world.mode,this.stage!=='on',prefs.muted?0:prefs.volume,this.rate,this.world.listenerCar,this.world.traffic?.distance,prefs.bgm,prefs.weather,prefs.light,prefs.muted?0:prefs.bgmVolume,prefs.muted?0:prefs.voiceVolume)
   }
   private install(){
     const signal=this.abort.signal
@@ -238,7 +374,7 @@ export class Game {
     for(const ev of events){
       toast(tr(ev.messageKo,ev.messageEn),ev.type==='quest-warn'?2400:3200)
       if(ev.type==='quest-complete'&&ev.npc){
-        this.audio.playNpcVoice(ev.npc.id,'done',prefs.muted?0:prefs.volume)
+        this.audio.playNpcVoice(ev.npc.id,'done',prefs.muted?0:prefs.voiceVolume)
       }
     }
     this.hud.updateQuest(this.progress,true)
@@ -343,7 +479,7 @@ export class Game {
         const near=this.world.nearbyNpc()
         if(near){
           this.hud.showNpcDialog(near,this.progress)
-          this.audio.playNpcVoice(near.id,this.progress.isCompleted(near.id)?'done':'ask',prefs.muted?0:prefs.volume)
+          this.audio.playNpcVoice(near.id,this.progress.isCompleted(near.id)?'done':'ask',prefs.muted?0:prefs.voiceVolume)
         }
         break
       }
@@ -366,8 +502,18 @@ export class Game {
         break
       }
       case 'board-toggle':{
+        const dAct=this.world.doorAction()
+        if(dAct?.kind==='transfer'&&dAct.transfer){
+          const targetLine=this.net[dAct.transfer.lineCode]
+          if(targetLine){
+            this.userPaused=false;this.ads.hide()
+            toast(tr(`${targetLine.name} 승강장으로 환승합니다`,`Transferring to ${targetLine.en}`),2200)
+            this.host.restart(s.mode,{line:targetLine,start:dAct.transfer.stopIndex,dir:1})
+            break
+          }
+        }
         const nearNpc=this.world.nearbyNpc()
-        if(nearNpc&&!this.world.doorAction()){
+        if(nearNpc&&!dAct){
           if(this.hud.dialogNpc){
             if(!this.progress.isCompleted(nearNpc.id)&&!this.progress.activeQuest){
               this.action('npc-accept',nearNpc.id)
@@ -376,7 +522,7 @@ export class Game {
             }
           }else{
             this.hud.showNpcDialog(nearNpc,this.progress)
-            this.audio.playNpcVoice(nearNpc.id,this.progress.isCompleted(nearNpc.id)?'done':'ask',prefs.muted?0:prefs.volume)
+            this.audio.playNpcVoice(nearNpc.id,this.progress.isCompleted(nearNpc.id)?'done':'ask',prefs.muted?0:prefs.voiceVolume)
           }
           break
         }
@@ -504,6 +650,7 @@ export class Game {
   }
   dispose(reuseAudio=false){
     this.userPaused=false;this.ads.dispose()
+    this.incidentUI.dispose();this.resultUI.dispose();this.careerPill?.remove()
     this.stage='off';this.abort.abort();cancelAnimationFrame(this.raf);this.clearRepeat()
     this.audio.dispose()
     if(!reuseAudio)void this.audioContext?.close().catch(()=>{})
