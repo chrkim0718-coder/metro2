@@ -326,7 +326,7 @@ async function init(){
       if(token!==request){void audio?.close();return}
       const game=new Game(net,plan,mode,audio,{
         back,chart,restart:(m,p,ms)=>void play(m,p,ms),
-        openCareer:()=>careerLauncher.show(),
+        openCareer:()=>careerLauncher.show('career'),
         startMission:ms=>startCareerMission(ms),
         settings:()=>{settings(active?.passengerStats());tools()},help,
         message:text=>$('#loading-message').textContent=displayText(text),
@@ -378,7 +378,7 @@ async function init(){
       case 'credits':credits();break
       case 'sound':sound();break
       case 'full':full();break
-      case 'career':careerLauncher.show();break
+      case 'career':careerLauncher.show('career');break
       case 'ride':case 'drive':void play(k);break
       case 'cancel-load':back();break
     }
@@ -475,6 +475,6 @@ async function init(){
   )
   clock();setInterval(clock,500)
   renderCard();tools();void poll()
-  careerLauncher.show()
+  careerLauncher.show('mode')
 }
 init().catch(e=>{console.error(e);app.textContent=tr('시뮬레이터를 불러오지 못했습니다. 연결과 지도 데이터를 확인해 주세요.','Unable to load the map. Check your connection and reload the page.')})

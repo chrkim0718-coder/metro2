@@ -31,6 +31,7 @@ export function playCareerAudio(src: string, volume = 0.9) {
 export class CareerLauncherUI {
   private el: HTMLElement
   private selectedId: string
+  private view: 'mode' | 'career' = 'mode'
   private onStartMission: (mission: CareerMission) => void
   private onFreeDrive: () => void
 
@@ -52,7 +53,8 @@ export class CareerLauncherUI {
     document.body.appendChild(this.el)
   }
 
-  show() {
+  show(view: 'mode' | 'career' = 'mode') {
+    this.view = view
     this.render()
     this.el.hidden = false
   }
@@ -68,6 +70,59 @@ export class CareerLauncherUI {
     const xpPct = nextRank
       ? Math.min(100, Math.round(((rec.xp - rank.minXp) / Math.max(1, nextRank.minXp - rank.minXp)) * 100))
       : 100
+
+    if (this.view === 'mode') {
+      this.el.innerHTML = `
+        <div class="career-shell compact">
+          <div class="career-hero" style="background-image:url('/art/incidents/career_banner.webp')">
+            <div>
+              <div class="career-kicker">🚇 SEOUL SUBWAY LINE 2 · 3D SIMULATOR</div>
+              <h1>서울 2호선 3D 시뮬레이터</h1>
+              <p>원하는 운행 방식을 선택해 시작하세요.</p>
+            </div>
+          </div>
+
+          <div class="career-body">
+            <div class="mode-choice-grid">
+              <button type="button" class="mode-choice-card" data-entry="free">
+                <div class="mode-choice-icon">🗺️</div>
+                <div class="mode-choice-title">
+                  <span>자유 주행</span>
+                  <span style="font-size:11.5px;color:#9fb7aa;font-weight:600">부담 없이 체험</span>
+                </div>
+                <div class="mode-choice-desc">
+                  서울 2호선 노선도에서 원하는 역·열차·날씨를 골라 자유롭게 승차하거나 직접 운전해 보세요.
+                </div>
+                <div class="mode-choice-cta" style="color:#e2eee7">노선도로 입장하기 →</div>
+              </button>
+
+              <button type="button" class="mode-choice-card career-accent" data-entry="career">
+                <div class="mode-choice-icon">🎯</div>
+                <div class="mode-choice-title">
+                  <span>기관사 커리어</span>
+                  <span class="rank-pill" style="background:${rank.color}">${rank.badge}</span>
+                </div>
+                <div class="mode-choice-desc">
+                  수습 기관사부터 지도 기관사까지 6단계 승급 도전! 정밀 정차와 실시간 객실 비상상황에 대응하세요.
+                </div>
+                <div class="mode-choice-cta">커리어 지령 선택하기 →</div>
+              </button>
+            </div>
+          </div>
+        </div>
+      `
+
+      this.el.querySelector('[data-entry="free"]')?.addEventListener('click', () => {
+        this.hide()
+        this.onFreeDrive()
+      })
+      this.el.querySelector('[data-entry="career"]')?.addEventListener('click', () => {
+        this.view = 'career'
+        this.render()
+      })
+      return
+    }
+
     const selectedMission =
       CAREER_MISSIONS.find((m) => m.id === this.selectedId) ?? CAREER_MISSIONS[0]
 
@@ -129,7 +184,10 @@ export class CareerLauncherUI {
         </div>
 
         <div class="career-footer">
-          <button type="button" class="career-btn-secondary" data-career-action="free">🗺️ 자유 주행 (노선도에서 직접 선택)</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="career-btn-secondary" data-career-action="back-mode">← 모드 선택</button>
+            <button type="button" class="career-btn-secondary" data-career-action="free">🗺️ 자유 주행</button>
+          </div>
           <div style="display:flex;align-items:center;gap:12px">
             <span style="font-size:12.5px;color:#b7cbc0">선택됨: <strong>${selectedMission.title}</strong></span>
             <button type="button" class="career-btn-primary" data-career-action="start">🚆 지령 수락 · 운행 시작</button>
@@ -144,6 +202,10 @@ export class CareerLauncherUI {
         this.selectedId = btn.dataset.mission!
         this.render()
       })
+    })
+    this.el.querySelector('[data-career-action="back-mode"]')?.addEventListener('click', () => {
+      this.view = 'mode'
+      this.render()
     })
     this.el.querySelector('[data-career-action="free"]')?.addEventListener('click', () => {
       this.hide()
