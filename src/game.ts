@@ -76,6 +76,15 @@ export class Game {
   private passengerAnim=prefs.passengerAnim
   private mission?:CareerMission
   private careerPill?:HTMLElement
+  private checklistEl?:HTMLElement
+  private checklistCollapsed=false
+  private departedOnce=false
+  private precheck={atc:false,doors:false,brake:false}
+  private precheckDone=false
+  private lastChecklistHtml=''
+  private dispatchLogEl?:HTMLElement
+  private approachNotifiedStop=-1
+  private lastOverLimitWarn=0
   private incidentUI=new IncidentAlertUI()
   private resultUI=new MissionResultUI()
   private incidentActive=false
@@ -108,8 +117,20 @@ export class Game {
     })
     this.sim.events=name=>{
       this.audio.event(name,this.sim)
+      if(name==='depart'){
+        this.departedOnce=true
+        this.approachNotifiedStop=-1
+        this.pushDispatch('관제',`${this.sim.current.stop.name}역 발차 확인. 다음 ${this.sim.target.stop.name}역까지 제한속도(${Math.round(this.sim.lineSpeed)}km/h) 준수 바랍니다.`,'normal')
+        this.updateCareerPill()
+      }
       if(name==='arrival'){
         this.hud.arrival()
+        const lastRes=this.sim.results.at(-1)
+        if(lastRes&&this.mission){
+          const errM=Math.abs(lastRes.error).toFixed(2)
+          const good=Math.abs(lastRes.error)<=this.mission.maxErrorMeters
+          this.pushDispatch('관제',`${lastRes.name}역 정차 확인 (오차 ±${errM}m · 승차감 ${lastRes.comfortScore}%).`,good?'ok':'urgent')
+        }
         this.updateCareerPill()
         if(this.mission&&!this.missionCompleted&&this.sim.results.length>=this.mission.stopsCount){
           this.completeCareerMission()
@@ -148,16 +169,144 @@ export class Game {
       this.careerPill=document.createElement('div')
       this.careerPill.className='career-hud-pill'
       document.body.appendChild(this.careerPill)
+      this.checklistEl=document.createElement('div')
+      this.checklistEl.className='career-checklist'
+      this.checklistEl.innerHTML=`
+        <button type="button" class="career-checklist-head" id="chk-toggle">
+          <span>📋 운행 체크리스트 · 무전 지령</span>
+          <span id="chk-arrow">▾</span>
+        </button>
+        <div class="career-checklist-body">
+          <div id="chk-body" style="display:flex;flex-direction:column;gap:6px"></div>
+          <div class="dispatch-log">
+            <div class="dispatch-log-title"><span>📻 종합관제 실시간 지령</span><span>CH-02</span></div>
+            <div class="dispatch-log-list" id="dispatch-list"></div>
+          </div>
+        </div>
+      `
+      this.dispatchLogEl=this.checklistEl.querySelector<HTMLElement>('#dispatch-list')??undefined
+      this.checklistEl.querySelector('#chk-toggle')?.addEventListener('click',()=>{
+        this.checklistCollapsed=!this.checklistCollapsed
+        this.checklistEl?.classList.toggle('collapsed',this.checklistCollapsed)
+        const arrow=this.checklistEl?.querySelector('#chk-arrow')
+        if(arrow)arrow.textContent=this.checklistCollapsed?'▸':'▾'
+      })
+      this.checklistEl.addEventListener('click',ev=>{
+        const btn=(ev.target as HTMLElement).closest<HTMLButtonElement>('[data-precheck]')
+        if(!btn)return
+        const key=btn.dataset.precheck
+        if(key==='all'){
+          this.precheck={atc:true,doors:true,brake:true}
+        }else if(key==='atc'||key==='doors'||key==='brake'){
+          this.precheck[key]=!this.precheck[key]
+        }
+        if(this.precheck.atc&&this.precheck.doors&&this.precheck.brake&&!this.precheckDone){
+          this.precheckDone=true
+          if(this.sim.phase==='open')this.sim.dwell=0.6
+          this.pushDispatch('기관사','ATC·출입문·제동장치 출발 전 점검 완료.','ok')
+          this.pushDispatch('관제','수신 완료. 출입문 닫힘 확인 후 안전 운행하십시오.','ok')
+          toast('✅ 출발 전 점검 완료! 출입문이 닫히면 출발하세요.',2600)
+        }
+        this.updateCareerPill()
+      })
+      document.body.appendChild(this.checklistEl)
+      this.pushDispatch('관제',`${this.mission.startStationName}역 승강장 대기 중. 출발 전 기관실 3항목 점검 후 발차하십시오.`,'normal')
       this.updateCareerPill()
       if(!prefs.muted)playCareerAudio('/audio/career/career_start.mp3',prefs.voiceVolume||0.9)
     }
     this.frame(this.last)
     if(!this.audioContext||!this.audio.ready)toast(tr('오디오를 시작할 수 없습니다. 사운드 설정을 확인해 주세요.','Audio couldn’t start. Check your sound settings.'))
   }
+  private pushDispatch(sender:string,text:string,tone:'normal'|'ok'|'urgent'='normal'){
+    if(!this.dispatchLogEl)return
+    const now=new Date()
+    const hh=String(now.getHours()).padStart(2,'0')
+    const mm=String(now.getMinutes()).padStart(2,'0')
+    const ss=String(now.getSeconds()).padStart(2,'0')
+    const div=document.createElement('div')
+    div.className=`dispatch-msg ${tone==='normal'?'':tone}`
+    div.innerHTML=`<span class="dispatch-time">[${hh}:${mm}:${ss}]</span><strong>${sender}:</strong> ${text}`
+    this.dispatchLogEl.appendChild(div)
+    while(this.dispatchLogEl.children.length>16){
+      this.dispatchLogEl.removeChild(this.dispatchLogEl.firstChild!)
+    }
+    this.dispatchLogEl.scrollTop=this.dispatchLogEl.scrollHeight
+  }
   private updateCareerPill(){
-    if(!this.careerPill||!this.mission)return
-    const stopsDone=this.sim?.results.length??0
-    this.careerPill.innerHTML=`<span>🎯 ${this.mission.order}단계 · ${this.mission.difficultyLabel}</span><span>정차 ${stopsDone}/${this.mission.stopsCount}역</span>${this.mission.incidentCount>0?`<span>🚨 대응 ${this.incidentsHandled}/${this.mission.incidentCount}</span>`:''}`
+    if(!this.mission)return
+    const results=this.sim?.results??[]
+    const stopsDone=results.length
+    if(this.careerPill){
+      this.careerPill.innerHTML=`<span>🎯 ${this.mission.order}단계 · ${this.mission.difficultyLabel}</span><span>정차 ${stopsDone}/${this.mission.stopsCount}역</span>${this.mission.incidentCount>0?`<span>🚨 대응 ${this.incidentsHandled}/${this.mission.incidentCount}</span>`:''}`
+    }
+    const body=this.checklistEl?.querySelector('#chk-body')
+    if(!body)return
+
+    if(!this.precheckDone){
+      const html=`
+        <div style="font-size:11px;color:#fde68a;margin-bottom:2px">출발 전 기관실 점검을 완료하세요 (완료 전 출입문 개방 유지)</div>
+        <button type="button" class="chk-item ${this.precheck.atc?'done':''}" data-precheck="atc" style="width:100%;border:0;cursor:pointer;text-align:left">
+          <span>${this.precheck.atc?'✅':'⬜'} ATC 신호 · 속도계 확인</span>
+          <span class="chk-val">${this.precheck.atc?'양호':'점검'}</span>
+        </button>
+        <button type="button" class="chk-item ${this.precheck.doors?'done':''}" data-precheck="doors" style="width:100%;border:0;cursor:pointer;text-align:left">
+          <span>${this.precheck.doors?'✅':'⬜'} 출입문 · 승강장 안전 확인</span>
+          <span class="chk-val">${this.precheck.doors?'양호':'점검'}</span>
+        </button>
+        <button type="button" class="chk-item ${this.precheck.brake?'done':''}" data-precheck="brake" style="width:100%;border:0;cursor:pointer;text-align:left">
+          <span>${this.precheck.brake?'✅':'⬜'} 제동 장치 · 비상 인터폰 확인</span>
+          <span class="chk-val">${this.precheck.brake?'양호':'점검'}</span>
+        </button>
+        <button type="button" data-precheck="all" style="margin-top:4px;width:100%;padding:7px;border-radius:8px;border:0;background:#00a84d;color:#fff;font-size:12px;font-weight:800;cursor:pointer">✅ 일괄 점검 완료 · 출발 준비</button>
+      `
+      if(html!==this.lastChecklistHtml){this.lastChecklistHtml=html;body.innerHTML=html}
+      return
+    }
+
+    const departed=this.departedOnce||(this.sim?.phase==='driving')||stopsDone>0
+    const stopsOk=stopsDone>=this.mission.stopsCount
+    const avgErr=stopsDone?results.reduce((a,b)=>a+Math.abs(b.error),0)/stopsDone:0
+    const errOk=stopsDone===0?true:avgErr<=this.mission.maxErrorMeters
+    const comfort=this.sim?.comfort??100
+    const comfortOk=comfort>=this.mission.minComfort
+    const incOk=this.incidentsHandled>=this.mission.incidentCount
+
+    const rows=[
+      {
+        label:'출발 및 정상 주행',
+        val:departed?'완료':'대기',
+        cls:departed?'done':'',
+      },
+      {
+        label:`목표 역 정차`,
+        val:`${stopsDone}/${this.mission.stopsCount}역`,
+        cls:stopsOk?'done':'',
+      },
+      {
+        label:`정지선 오차 (±${this.mission.maxErrorMeters}m)`,
+        val:stopsDone?`±${avgErr.toFixed(2)}m`:'측정 대기',
+        cls:stopsDone?(errOk?'done':'warn'):'',
+      },
+      {
+        label:`승차감 유지 (${this.mission.minComfort}%↑)`,
+        val:`${comfort}%`,
+        cls:comfortOk?'done':'warn',
+      },
+    ]
+    if(this.mission.incidentCount>0){
+      rows.push({
+        label:'객실 비상상황 대응',
+        val:`${this.incidentsHandled}/${this.mission.incidentCount}건`,
+        cls:incOk?'done':'',
+      })
+    }
+    const html=rows.map(r=>`
+      <div class="chk-item ${r.cls}">
+        <span>${r.cls==='done'?'✅':r.cls==='warn'?'⚠️':'⬜'} ${r.label}</span>
+        <span class="chk-val">${r.val}</span>
+      </div>
+    `).join('')
+    if(html!==this.lastChecklistHtml){this.lastChecklistHtml=html;body.innerHTML=html}
   }
   private maybeTriggerIncident(dt:number){
     if(this.incidentActive||this.missionCompleted||this.sim.mode!=='drive')return
@@ -180,15 +329,18 @@ export class Game {
     this.nextIncidentAt=this.driveElapsedForIncident+48
 
     const vol=prefs.muted?0:(prefs.voiceVolume||0.9)
+    this.pushDispatch('긴급',`[${spec.carLabel}] ${spec.title} — 즉시 대응 요망!`,'urgent')
     this.incidentUI.show(spec,vol,opt=>{
       this.incidentActive=false
       if(!opt){
         this.incidentScoreDelta-=18
+        this.pushDispatch('관제','비상상황 응답 지연! 안전 점수가 감점되었습니다.','urgent')
         toast('⚠️ 비상상황 응답 시간 초과! 안전 점수가 감점되었습니다.',3200)
       }else{
         this.incidentScoreDelta+=opt.scoreDelta
         this.incidentXpBonus+=opt.xpBonus
         if(opt.isOptimal)this.incidentsHandled++
+        this.pushDispatch('관제',opt.feedback,opt.isOptimal?'ok':'urgent')
         toast(opt.feedback,3400)
       }
       this.updateCareerPill()
@@ -272,6 +424,9 @@ export class Game {
       if(this.world.riding||this.world.onPlatform||this.world.canWalkInCab)this.world.walk(this.joy.y*dt*1.65,this.joy.x*dt*1.15)
       else this.world.look(this.joy.x*dt*260,this.joy.y*dt*210)
     }
+    if(this.mission&&!this.precheckDone&&s.phase==='open'){
+      s.dwell=Math.max(s.dwell,3)
+    }
     s.step(dt*this.rate)
     this.maybeTriggerIncident(dt*this.rate)
     this.emitProgress(this.progress.onStep(dt,{
@@ -292,6 +447,17 @@ export class Game {
       this.hud.updateQuest(this.progress)
       this.hud.updateBgm(this.audio.bgmTrack,this.audio.bgmPlaying,prefs.bgm&&!prefs.muted)
       this.hud.updateDoorCam(this.world.mode,this.world.onPlatform)
+      if(this.mission){
+        if(this.sim.phase==='driving'&&this.sim.remaining<350&&this.sim.remaining>40&&this.approachNotifiedStop!==this.sim.target.index){
+          this.approachNotifiedStop=this.sim.target.index
+          this.pushDispatch('관제',`${this.sim.target.stop.name}역 진입 중! 정지선 ±${this.mission.maxErrorMeters}m 이내 정밀 정차 준비하십시오.`,'normal')
+        }
+        if(this.sim.overLimit&&t-this.lastOverLimitWarn>12000){
+          this.lastOverLimitWarn=t
+          this.pushDispatch('경고',`제한속도(${Math.round(this.sim.lineSpeed)}km/h) 초과! 즉시 감속하십시오.`,'urgent')
+        }
+        this.updateCareerPill()
+      }
       this.playAudio()
     }
     if(s.phase==='end')this.pause(true)
@@ -650,7 +816,7 @@ export class Game {
   }
   dispose(reuseAudio=false){
     this.userPaused=false;this.ads.dispose()
-    this.incidentUI.dispose();this.resultUI.dispose();this.careerPill?.remove()
+    this.incidentUI.dispose();this.resultUI.dispose();this.careerPill?.remove();this.checklistEl?.remove()
     this.stage='off';this.abort.abort();cancelAnimationFrame(this.raf);this.clearRepeat()
     this.audio.dispose()
     if(!reuseAudio)void this.audioContext?.close().catch(()=>{})

@@ -448,6 +448,115 @@
   display: none;
 }
 
+/* Live Career Checklist Panel (MSFS-style) */
+.career-checklist {
+  position: fixed;
+  top: 66px;
+  left: 16px;
+  width: 268px;
+  max-width: calc(100vw - 32px);
+  z-index: 65;
+  background: rgba(11, 20, 25, 0.88);
+  border: 1px solid rgba(74, 222, 128, 0.4);
+  border-radius: 14px;
+  color: #e8f5ee;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+  font-size: 12px;
+}
+.career-checklist-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  background: rgba(0, 168, 77, 0.2);
+  border: 0;
+  color: #edf7f1;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.career-checklist-body {
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.career-checklist.collapsed .career-checklist-body {
+  display: none;
+}
+.chk-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbdcd2;
+}
+.chk-item.done {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.12);
+}
+.chk-item.warn {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.14);
+}
+.chk-val {
+  font-weight: 700;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* Live Dispatch Radio Feed */
+.dispatch-log {
+  margin-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 8px;
+}
+.dispatch-log-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #4ade80;
+  margin-bottom: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dispatch-log-list {
+  max-height: 126px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.dispatch-msg {
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #dbece2;
+}
+.dispatch-msg.urgent {
+  background: rgba(239, 68, 68, 0.18);
+  border-left: 2.5px solid #ef4444;
+  color: #fecaca;
+}
+.dispatch-msg.ok {
+  background: rgba(34, 197, 94, 0.14);
+  border-left: 2.5px solid #4ade80;
+}
+.dispatch-time {
+  font-family: monospace;
+  font-size: 10px;
+  color: #8ba999;
+  margin-right: 4px;
+}
+
 /* Mission Result Modal */
 .career-result-card {
   width: 100%;
